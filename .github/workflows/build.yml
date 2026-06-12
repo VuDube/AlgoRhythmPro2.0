@@ -1,0 +1,87 @@
+# .github/workflows/build.yml
+name: AlgoRhythm Pro v2.0 - Compilation & Delivery Pipeline
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    name: Build Native NDK and Signed Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Source Code Repository
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Setup Java Native SDK Core (JDK 17)
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+
+    - name: Setup Rust Compiler & Targets
+      uses: actions-rust-lang/setup-rust-toolchain@v1
+      with:
+        toolchain: stable
+        target: aarch64-linux-android
+
+    - name: Install Cargo-NDK Wrapper
+      run: cargo install cargo-ndk || true
+
+    - name: Assemble JNI Native Targets
+      run: |
+        chmod +x ./setup.sh
+        ./setup.sh
+
+    - name: Setup Android SDK Environment
+      uses: android-actions/setup-android@v3
+
+    - name: Cache Gradle Dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+        restore-keys: |
+          ${{ runner.os }}-gradle-
+
+    - name: Compile and Build Debug Application Output
+      run: ./gradlew assembleDebug --no-daemon || gradle assembleDebug --no-daemon
+
+    - name: Compile and Package Final Signed Release APK
+      env:
+        KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+        STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      run: |
+        if [ -n "$STORE_PASSWORD" ]; then
+          ./gradlew assembleRelease --no-daemon || gradle assembleRelease --no-daemon
+        else
+          echo "Release keystore missing. Falling back to build validation."
+          ./gradlew assembleDebug --no-daemon || gradle assembleDebug --no-daemon
+        fi
+
+    - name: Archive Compilation Outputs
+      uses: actions/upload-artifact@v4
+      with:
+        name: play-ready-debug-apk
+        path: app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Release Packages Configuration
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: app/build/outputs/apk/debug/app-debug.apk
+        tag_name: ${{ github.ref_name }}
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

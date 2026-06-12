@@ -7,10 +7,13 @@ import android.os.VibratorManager
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,18 +33,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.biometric.BiometricAuthManager
+import com.example.biometric.UserSessionProfile
+import com.example.download.DownloadState
 import com.example.model.UserDiscovery
+import com.example.telegram.SyncState
 import kotlinx.coroutines.delay
 
-val TextMuted = Color(0xFF8E8E9F)
+val CyanAccent = Color(0xFF00F0FF) // Bold Electric Cyan Accent
+val SlateDark = Color(0xFF0B111E)  // Dark Obsidian Background Slate
+val CardDark = Color(0xFF131D30)   // High-contrast Card Surface
+val TextMuted = Color(0xFF8E9EB1)  // Light Grey Muted Text
 
 @Composable
 fun AlgoApp(viewModel: AlgoViewModel, onAuthenticate: () -> Unit) {
     val state by viewModel.uiState.collectAsState()
     val vaultState by viewModel.vaultState.collectAsState()
-    
     val context = LocalContext.current
 
     LaunchedEffect(state) {
@@ -51,56 +61,120 @@ fun AlgoApp(viewModel: AlgoViewModel, onAuthenticate: () -> Unit) {
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateDark),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(modifier = Modifier
+            .fillMaxSize()
+            .padding(padding)) {
+            
             AnimatedContent(
                 targetState = state,
                 transitionSpec = {
-                    (fadeIn(animationSpec = tween(650, easing = CubicBezierEasing(0.39f, 1.29f, 0.35f, 0.98f))) + 
-                     scaleIn(initialScale = 0.8f, animationSpec = tween(650))) togetherWith 
-                    fadeOut(animationSpec = tween(200))
-                }, label = "mainTransition"
+                    (fadeIn(animationSpec = tween(550, easing = CubicBezierEasing(0.39f, 1.25f, 0.35f, 0.98f))) + 
+                     scaleIn(initialScale = 0.85f, animationSpec = tween(550))) togetherWith 
+                    fadeOut(animationSpec = tween(250))
+                }, label = "screenTransition"
             ) { targetState ->
                 when (targetState) {
                     AppState.SPLASH -> SplashScreen()
                     AppState.LOCKED -> LockedScreen(onAuthenticate)
-                    AppState.IDLE, AppState.LISTENING -> ListeningScreen(targetState, viewModel::startListening, viewModel::openHistory, viewModel::openSettings)
+                    AppState.IDLE, AppState.LISTENING -> {
+                        val activeProfile by viewModel.activeProfile.collectAsState()
+                        ListeningScreen(
+                            state = targetState,
+                            profile = activeProfile,
+                            onStartListening = viewModel::startListening,
+                            onOpenHistory = viewModel::openHistory,
+                            onOpenSettings = viewModel::openSettings,
+                            onOpenTelegram = viewModel::openTelegram
+                        )
+                    }
                     AppState.MATCHED -> {
-                        // Background dashboard while matched
-                        ListeningScreen(AppState.IDLE, {}, viewModel::openHistory, viewModel::openSettings)
+                        // Keep backgrounds fluid underneath details overlays
+                        val activeProfile by viewModel.activeProfile.collectAsState()
+                        ListeningScreen(
+                            state = AppState.IDLE,
+                            profile = activeProfile,
+                            onStartListening = {},
+                            onOpenHistory = {},
+                            onOpenSettings = {},
+                            onOpenTelegram = {}
+                        )
                     }
                 }
             }
-            
-            // Matched Screen Bottom Sheet Overlay
+
+            // Results Details Overlapping Sheet Visuals
             if (state == AppState.MATCHED) {
                 val match by viewModel.currentMatch.collectAsState()
-                match?.let { 
-                    MatchedOverlay(it, onDismiss = viewModel::resetToIdle, onSave = viewModel::saveCurrentMatch)
+                val recommendations by viewModel.recommendations.collectAsState()
+                val downloadVal by viewModel.downloadState.collectAsState()
+                val playingId by viewModel.playingTrackId.collectAsState()
+
+                match?.let {
+                    MatchedOverlay(
+                        match = it,
+                        recommendations = recommendations,
+                        downloadState = downloadVal,
+                        playingTrackId = playingId,
+                        onDismiss = viewModel::resetToIdle,
+                        onSave = viewModel::saveCurrentMatch,
+                        onDownload = viewModel::startDownload,
+                        onPlayPreview = viewModel::playTrackPreview,
+                        onStopPreview = viewModel::stopPlayback
+                    )
                 }
             }
-            
-            // Full Screen Vault Overlays
+
+            // Slide In Vault Overlays
             AnimatedVisibility(
                 visible = vaultState != VaultState.CLOSED,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
             ) {
-                if (vaultState == VaultState.HISTORY) {
-                    val filteredHistory by viewModel.filteredHistory.collectAsState()
-                    val query by viewModel.searchQuery.collectAsState()
-                    HistoryVaultScreen(
-                        history = filteredHistory, 
-                        query = query, 
-                        onQueryChange = viewModel::updateSearchQuery,
-                        onDelete = viewModel::deleteHistory, 
-                        onClose = viewModel::closeVault
-                    )
-                } else if (vaultState == VaultState.SETTINGS) {
-                    SettingsVaultScreen(onClose = viewModel::closeVault)
+                when (vaultState) {
+                    VaultState.HISTORY -> {
+                        val filteredHistory by viewModel.filteredHistory.collectAsState()
+                        val query by viewModel.searchQuery.collectAsState()
+                        val playingId by viewModel.playingTrackId.collectAsState()
+                        val downloadVal by viewModel.downloadState.collectAsState()
+
+                        HistoryVaultScreen(
+                            history = filteredHistory,
+                            query = query,
+                            playingTrackId = playingId,
+                            downloadState = downloadVal,
+                            onQueryChange = viewModel::updateSearchQuery,
+                            onDelete = viewModel::deleteHistory,
+                            onPlayTrack = viewModel::playTrackPreview,
+                            onStopTrack = viewModel::stopPlayback,
+                            onDownloadTrack = viewModel::startDownload,
+                            onClose = viewModel::closeVault
+                        )
+                    }
+                    VaultState.SETTINGS -> {
+                        val activeProfile by viewModel.activeProfile.collectAsState()
+                        SettingsVaultScreen(
+                            activeProfile = activeProfile,
+                            onSwitchProfile = { profileId -> viewModel.switchProfile(profileId, context) },
+                            onClose = viewModel::closeVault
+                        )
+                    }
+                    VaultState.TELEGRAM -> {
+                        val syncState by viewModel.telegramSyncState.collectAsState()
+                        TelegramSyncScreen(
+                            syncState = syncState,
+                            onRequestLogin = viewModel::requestTelegramPhoneLogin,
+                            onSubmitOtp = viewModel::submitTelegramOtp,
+                            onBackup = { viewModel.performTelegramBackup(context) },
+                            onClose = viewModel::closeVault
+                        )
+                    }
+                    else -> {}
                 }
             }
         }
@@ -110,55 +184,67 @@ fun AlgoApp(viewModel: AlgoViewModel, onAuthenticate: () -> Unit) {
 @Composable
 fun SplashScreen() {
     var progress by remember { mutableFloatStateOf(0f) }
-    
     LaunchedEffect(Unit) {
         animate(
-            initialValue = 0f, 
-            targetValue = 1f, 
-            animationSpec = tween(1300, easing = FastOutSlowInEasing)
-        ) { value, _ -> progress = value }
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = tween(1200, easing = FastOutSlowInEasing)
+        ) { valVal, _ -> progress = valVal }
     }
-    
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateDark),
+        contentAlignment = Alignment.Center
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier
-                    .size(120.dp)
+                    .size(110.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                        )
-                    )
+                    .background(Brush.radialGradient(listOf(CyanAccent.copy(alpha = 0.3f), Color.Transparent)))
+                    .border(BorderStroke(2.dp, CyanAccent), CircleShape)
                     .padding(16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.GraphicEq,
-                    contentDescription = "Logo",
-                    tint = Color.Black,
-                    modifier = Modifier.size(64.dp)
+                    contentDescription = "Sonic Identity Core Logo",
+                    tint = CyanAccent,
+                    modifier = Modifier.size(56.dp)
                 )
             }
-            
-            Spacer(modifier = Modifier.height(32.dp))
-            
-            Text("// AlgoRhythm", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            
-            Spacer(modifier = Modifier.height(64.dp))
-            
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "ALGORHYTHM PRO",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp,
+                    color = Color.White
+                )
+            )
+            Text(
+                text = "Intelligence Audio Signature Core v2.0",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    letterSpacing = 1.sp,
+                    color = TextMuted
+                ),
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(48.dp))
             Box(
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.surface)
+                    .width(160.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(Color.White.copy(alpha = 0.12f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(progress)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(CyanAccent)
                 )
             }
         }
@@ -167,101 +253,164 @@ fun SplashScreen() {
 
 @Composable
 fun LockedScreen(onAuthenticate: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        // Automatically request login workflow on mount
+        onAuthenticate()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateDark),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(24.dp)
+        ) {
             Icon(
                 imageVector = Icons.Default.Lock,
-                contentDescription = "Locked",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(64.dp).padding(bottom = 16.dp)
+                contentDescription = "Cryptographic Lock Indicator",
+                tint = CyanAccent,
+                modifier = Modifier.size(72.dp)
             )
-            Text("Identity Vault Locked", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "Identity Vault Locked",
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White
+            )
+            Text(
+                text = "Confirm biometric credential credentials to load user cache containers.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = onAuthenticate,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("biometric_verification_btn")
             ) {
-                Text("Authenticate Biometrically", color = Color.Black, fontWeight = FontWeight.Bold)
+                Text("Scan Biometrics", color = Color.Black, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
 }
 
 @Composable
-fun ListeningScreen(state: AppState, onStartListening: () -> Unit, onOpenHistory: () -> Unit, onOpenSettings: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+fun ListeningScreen(
+    state: AppState,
+    profile: UserSessionProfile,
+    onStartListening: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTelegram: () -> Unit
+) {
+    val animatedScale by animateFloatAsState(
+        targetValue = if (state == AppState.LISTENING) 1.22f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ), label = "pulseProgress"
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ), label = "buttonPulse"
     )
 
-    val targetAmplitude = if (state == AppState.LISTENING) 0.2f else 0.04f
-    val amplitude by animateFloatAsState(
-        targetValue = targetAmplitude,
-        animationSpec = tween(300), label = "currentScale"
-    )
-    
-    // Smoothly calculate scale using the current amplitude and a sine wave based on pulseProgress
-    val currentScale = 1f + (kotlin.math.sin(pulseProgress * 2 * Math.PI).toFloat() * amplitude)
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Top Bar
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateDark)
+    ) {
+        // App Top Actions Bar
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Profile indicator icon
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color(android.graphics.Color.parseColor(profile.colorHex)))
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = profile.name.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+
             IconButton(onClick = onOpenHistory) {
-                Icon(Icons.Default.LibraryMusic, contentDescription = "Vault", tint = Color.White)
+                Icon(Icons.Default.LibraryMusic, contentDescription = "Open Historical Vault", tint = Color.White)
+            }
+            IconButton(onClick = onOpenTelegram) {
+                Icon(Icons.Default.CloudSync, contentDescription = "Telegram Backup Service", tint = Color.White)
             }
             IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Default.AdminPanelSettings, contentDescription = "Security", tint = Color.White)
+                Icon(Icons.Default.Settings, contentDescription = "Active System Preferences", tint = Color.White)
             }
         }
-        
+
         Spacer(modifier = Modifier.weight(1f))
-        
-        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 120.dp), contentAlignment = Alignment.Center) {
+
+        // Center visual microphone ring
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 140.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(112.dp)
-                        .scale(currentScale)
+                        .size(150.dp)
+                        .scale(animatedScale)
                         .clip(CircleShape)
                         .background(
-                            if (state == AppState.LISTENING) Brush.linearGradient(
-                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                            ) else Brush.radialGradient(
-                                listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f), Color.Transparent)
+                            Brush.radialGradient(
+                                listOf(
+                                    CyanAccent.copy(alpha = if (state == AppState.LISTENING) 0.35f else 0.12f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                        .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .border(
+                            BorderStroke(
+                                if (state == AppState.LISTENING) 3.dp else 1.5.dp,
+                                if (state == AppState.LISTENING) CyanAccent else Color.White.copy(alpha = 0.3f)
+                            ),
+                            CircleShape
+                        )
                         .clickable(enabled = state == AppState.IDLE) { onStartListening() }
                         .testTag("capture_token"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (state == AppState.LISTENING) {
-                        FluidWaveform(isListening = true)
+                        FluidWaveform(true)
                     } else {
                         Icon(
                             imageVector = Icons.Default.Mic,
-                            contentDescription = "Listen",
-                            tint = Color.Black,
-                            modifier = Modifier.size(48.dp)
+                            contentDescription = "Trigger Audio Signature Recapture Loop",
+                            tint = CyanAccent,
+                            modifier = Modifier.size(54.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(48.dp))
+                Spacer(modifier = Modifier.height(36.dp))
                 Text(
-                    if (state == AppState.LISTENING) "LISTENING" else "READY TO IDENTIFY",
-                    color = if (state == AppState.LISTENING) MaterialTheme.colorScheme.primary else TextMuted,
-                    style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.sp)
+                    text = if (state == AppState.LISTENING) "ANALYZING ACOUSTIC SIGNATURE" else "TAP CORE TO ENGAGE SCANNER",
+                    color = if (state == AppState.LISTENING) CyanAccent else TextMuted,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp
+                    )
                 )
             }
         }
@@ -270,18 +419,14 @@ fun ListeningScreen(state: AppState, onStartListening: () -> Unit, onOpenHistory
 
 @Composable
 fun FluidWaveform(isListening: Boolean) {
-    val infiniteTransition = rememberInfiniteTransition()
+    val infiniteTransition = rememberInfiniteTransition(label = "wave")
     val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 2f * Math.PI.toFloat(),
+        targetValue = (2 * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
+            animation = tween(1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
-        ), label = "wavePhase"
-    )
-    val amplitude by animateFloatAsState(
-        targetValue = if (isListening) 24f else 4f, 
-        animationSpec = tween(500), label = "waveAmplitude"
+        ), label = "visualPhase"
     )
 
     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -289,128 +434,255 @@ fun FluidWaveform(isListening: Boolean) {
         val height = size.height
         val centerY = height / 2
 
-        if (width <= 0 || width.isNaN() || height <= 0 || height.isNaN()) return@Canvas
+        if (width <= 0 || height <= 0) return@Canvas
 
         val path = androidx.compose.ui.graphics.Path()
         path.moveTo(0f, centerY)
 
-        for (x in 0..width.toInt() step 10) {
+        for (x in 0..width.toInt() step 8) {
             val normalizedX = x / width
-            val y = centerY + kotlin.math.sin(normalizedX * 2 * Math.PI.toFloat() + phase).toFloat() * amplitude
-            if (x == 0) path.moveTo(x.toFloat(), y) else path.lineTo(x.toFloat(), y)
+            // Generate combined harmonic acoustic modeling sine wave
+            val y = centerY + kotlin.math.sin(normalizedX * 3.5 * Math.PI.toFloat() + phase).toFloat() * 18f + 
+                    kotlin.math.sin(normalizedX * 1.5 * Math.PI.toFloat() - phase * 0.5f).toFloat() * 8f
+            path.lineTo(x.toFloat(), y)
         }
 
         drawPath(
             path = path,
-            color = Color.Black,
+            color = CyanAccent,
             style = androidx.compose.ui.graphics.drawscope.Stroke(
-                width = 4.dp.toPx(),
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                join = androidx.compose.ui.graphics.StrokeJoin.Round
+                width = 3.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
             )
         )
     }
 }
 
 @Composable
-fun MatchedOverlay(match: UserDiscovery, onDismiss: () -> Unit, onSave: () -> Unit) {
-    var visible by remember { mutableStateOf(false) }
-    
-    LaunchedEffect(Unit) {
-        visible = true
-    }
-
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(500, easing = CubicBezierEasing(0.38f, 1.21f, 0.22f, 1.0f))),
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(300))
+fun MatchedOverlay(
+    match: UserDiscovery,
+    recommendations: List<UserDiscovery>,
+    downloadState: DownloadState,
+    playingTrackId: String?,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onDownload: (UserDiscovery) -> Unit,
+    onPlayPreview: (UserDiscovery) -> Unit,
+    onStopPreview: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable { onDismiss() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight(0.88f)
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CardDark)
+                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .clickable(enabled = false) {}
+                .padding(24.dp)
         ) {
-            Column(
+            // Drag Header handle
+            Box(
                 modifier = Modifier
-                    .fillMaxHeight(0.75f)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)) // Glassmorphism container
-                    .padding(horizontal = 24.dp)
-            ) {
-                // Handle
+                    .size(40.dp, 5.dp)
+                    .clip(RoundedCornerShape(2.5.dp))
+                    .background(Color.White.copy(alpha = 0.2f))
+                    .align(Alignment.CenterHorizontally)
+                    .clickable { onDismiss() }
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Music ID info block
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 16.dp, bottom = 24.dp)
-                        .size(32.dp, 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.2f))
-                        .align(Alignment.CenterHorizontally)
-                        .clickable { onDismiss() }
-                )
-                
-                // Track Profile Element
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.Black)
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(match.title, style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(match.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    }
+                        .size(68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(CyanAccent, Color(0xFF9000FF)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.Black, modifier = Modifier.size(32.dp))
                 }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                // Confidence Badge
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = match.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = match.artist,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = CyanAccent,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+
+                // Audio Playback Preview State Toggle Button
+                val isPlaying = playingTrackId == match.trackId
+                IconButton(
+                    onClick = {
+                        if (isPlaying) onStopPreview() else onPlayPreview(match)
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (isPlaying) CyanAccent else Color.White.copy(alpha = 0.1f))
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Acoustic Stream Playback Trigger",
+                        tint = if (isPlaying) Color.Black else Color.White
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Sub info: Genre & Match % confidence rating badge
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(match.genre, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF2ECC71).copy(alpha = 0.15f))
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Text("${(match.confidence * 100).toInt()}% Match", color = Color(0xFF2ECC71), style = MaterialTheme.typography.labelSmall)
+                    Text("${(match.confidence * 100).toInt()}% Match", color = Color(0xFF2ECC71), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                // Narrative
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF202030))
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        match.narrativeFlow,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Gemini Narrative Flow Text
+            Text("NARRATIVE FLOW ANALYSIS", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = match.narrativeFlow,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Download container
+            when (downloadState) {
+                is DownloadState.Progress -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("DOWNLOADING PRESET DATA", color = CyanAccent, style = MaterialTheme.typography.labelSmall)
+                            Text("${downloadState.percentage}%", color = CyanAccent, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { downloadState.percentage / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = CyanAccent,
+                            trackColor = Color.White.copy(alpha = 0.1f)
+                        )
+                    }
                 }
-                
-                Spacer(modifier = Modifier.weight(1f))
-                
-                // Action Buttons
-                Row(modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                is DownloadState.Success -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF2ECC71), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("SAVED OFFLINE: ${downloadState.file.name}", color = Color(0xFF2ECC71), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                is DownloadState.Failure -> {
+                    Text("Capture failed: ${downloadState.error}", color = Color(0xFFE74C3C), style = MaterialTheme.typography.bodySmall)
+                }
+                else -> {
                     Button(
-                        onClick = onDismiss, 
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        onClick = { onDownload(match) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                        border = BorderStroke(1.dp, CyanAccent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(40.dp)
                     ) {
-                        Text("Dismiss", color = Color.White)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Download, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Download Stream Audio Session Offline", color = CyanAccent)
+                        }
                     }
-                    Button(
-                        onClick = onSave, 
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // TFLite similarity recommendations carousel block
+            Text("HYBRID SIMILAR RECOMENDATIONS", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            Spacer(modifier = Modifier.height(8.dp))
+            
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(recommendations) { rec ->
+                    Column(
+                        modifier = Modifier
+                            .width(140.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
                     ) {
-                        Text("Save To Vault", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text(rec.title, maxLines = 1, fontWeight = FontWeight.Bold, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        Text(rec.artist, maxLines = 1, color = CyanAccent, style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("${(rec.confidence * 100).toInt()}% match", color = TextMuted, style = MaterialTheme.typography.labelSmall)
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            // Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Button(
+                    onClick = onDismiss,
+                     modifier = Modifier
+                         .weight(1f)
+                         .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                ) {
+                    Text("Dismiss", color = Color.White)
+                }
+                Button(
+                    onClick = onSave,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                ) {
+                    Text("Save to Vault", color = Color.Black, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
@@ -420,98 +692,143 @@ fun MatchedOverlay(match: UserDiscovery, onDismiss: () -> Unit, onSave: () -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryVaultScreen(
-    history: List<UserDiscovery>, 
-    query: String, 
-    onQueryChange: (String) -> Unit, 
-    onDelete: (Int) -> Unit, 
+    history: List<UserDiscovery>,
+    query: String,
+    playingTrackId: String?,
+    downloadState: DownloadState,
+    onQueryChange: (String) -> Unit,
+    onDelete: (Int) -> Unit,
+    onPlayTrack: (UserDiscovery) -> Unit,
+    onStopTrack: () -> Unit,
+    onDownloadTrack: (UserDiscovery) -> Unit,
     onClose: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(SlateDark)
     ) {
-        // Header
+        // Simple top bar
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Text("YOUR VAULT", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Text(
+                "HISTORICAL IDENTITIES",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+            )
         }
-        
-        // Search
+
+        // Search Inputs
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("Search Vault...", color = TextMuted) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            placeholder = { Text("Filter Vault Catalog...", color = TextMuted) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted) },
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                focusedContainerColor = CardDark,
+                unfocusedContainerColor = CardDark,
+                focusedBorderColor = CyanAccent,
                 unfocusedBorderColor = Color.Transparent,
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White
             ),
             shape = RoundedCornerShape(12.dp)
         )
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
-        // List
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            items(history, key = { it.id }) { track ->
-                SwipeToDismissBox(
-                    state = rememberSwipeToDismissBoxState(
-                        confirmValueChange = {
-                            if (it == SwipeToDismissBoxValue.EndToStart) {
-                                onDelete(track.id)
-                                true
-                            } else false
-                        }
-                    ),
-                    backgroundContent = {
-                        Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color(0xFFE74C3C)).padding(end = 24.dp),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White)
-                        }
-                    },
-                    enableDismissFromStartToEnd = false
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(80.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surface) // Glassmorphic base
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (history.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+                    Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = TextMuted, modifier = Modifier.size(64.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("No records resolved.", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Scan music audio clips on the home dashboard to register matches securely in SQLite tables.", color = TextMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(history, key = { it.id }) { track ->
+                    SwipeToDismissBox(
+                        state = rememberSwipeToDismissBoxState(
+                            confirmValueChange = {
+                                if (it == SwipeToDismissBoxValue.EndToStart) {
+                                    onDelete(track.id)
+                                    true
+                                } else false
+                            }
+                        ),
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFE74C3C))
+                                    .padding(end = 24.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White)
+                            }
+                        },
+                        enableDismissFromStartToEnd = false
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary))),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CardDark)
+                                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.04f)), RoundedCornerShape(14.dp))
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.Black)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Brush.linearGradient(listOf(CyanAccent, Color(0xFF9000FF)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.Black)
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.title, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                Text(track.artist, color = CyanAccent, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
+
+                            // Dynamic playing controls inside history lists
+                            val isPlaying = playingTrackId == track.trackId
+                            IconButton(onClick = {
+                                if (isPlaying) onStopTrack() else onPlayTrack(track)
+                            }) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = if (isPlaying) CyanAccent else Color.White
+                                )
+                            }
+                            IconButton(onClick = { onDownloadTrack(track) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.7f)
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(track.title, style = MaterialTheme.typography.bodyLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = TextMuted)
-                        }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextMuted)
                     }
                 }
             }
@@ -520,69 +837,257 @@ fun HistoryVaultScreen(
 }
 
 @Composable
-fun SettingsVaultScreen(onClose: () -> Unit) {
+fun SettingsVaultScreen(
+    activeProfile: UserSessionProfile,
+    onSwitchProfile: (Int) -> Unit,
+    onClose: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(SlateDark)
     ) {
-        // Header
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Text("SECURITY & CACHE", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Text(
+                "SYSTEM SETTINGS",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+            )
         }
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text("BIOMETRIC SECURITY", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+            // Multi-Profile Active Container Switcher
+            Text("SWITCH SESSION PROFILE", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Use Android Fingerprint", color = Color.White)
-                var useBiometrics by remember { mutableStateOf(true) }
-                Switch(
-                    checked = useBiometrics, 
-                    onCheckedChange = { useBiometrics = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                )
-            }
-            
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            Text("LOCAL ENGINE STORAGE", color = TextMuted, style = MaterialTheme.typography.labelSmall)
-            Spacer(modifier = Modifier.height(8.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp)
-            ) {
-                Text("Model Footprint: 90.4 MB", color = Color.White)
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = { /* Clear Cache */ }, 
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE74C3C))
+
+            BiometricAuthManager.sessionProfiles.forEach { profile ->
+                val isActive = profile.id == activeProfile.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isActive) Color.White.copy(alpha = 0.08f) else CardDark)
+                        .border(
+                            BorderStroke(
+                                1.dp,
+                                if (isActive) CyanAccent else Color.Transparent
+                            ),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSwitchProfile(profile.id) }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Clear Cached Weights", color = Color(0xFFE74C3C))
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(Color(android.graphics.Color.parseColor(profile.colorHex)))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(profile.name, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(profile.description, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    }
+                    if (isActive) {
+                        Icon(Icons.Default.Check, contentDescription = "Active Profile", tint = CyanAccent)
+                    }
                 }
             }
-            
+
             Spacer(modifier = Modifier.height(24.dp))
-            
-            Text("NETWORK SYNCHRONIZATION", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+
+            Text("ENGINE CACHE", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(modifier = Modifier.height(8.dp))
-            Box(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardDark)
+                    .padding(14.dp)
             ) {
-                Text("Status: Synced locally with SQLite/Room", color = Color.White)
+                Text("Preloaded Weights: OpenL3 & LightFM TFLite (90.4MB)", color = Color.White)
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { /* Simulated clean cache step */ },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                    border = BorderStroke(1.dp, Color(0xFFE74C3C)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Invalidate Local Models weights Cache", color = Color(0xFFE74C3C))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TelegramSyncScreen(
+    syncState: SyncState,
+    onRequestLogin: (String) -> Unit,
+    onSubmitOtp: (String) -> Unit,
+    onBackup: () -> Unit,
+    onClose: () -> Unit
+) {
+    var phoneNumber by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateDark)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text(
+                "TELEGRAM SYNC GATEWAY",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Text("TELEGRAM STATE CLOUD SYNC", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when (syncState) {
+                is SyncState.Unconnected, SyncState.RequiringNumber -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardDark)
+                            .padding(16.dp)
+                    ) {
+                        Text("Connect your standard Telegram mobile credentials to enable background database uploads to your private storage group.", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedTextField(
+                            value = phoneNumber,
+                            onValueChange = { phoneNumber = it },
+                            placeholder = { Text("Phone index (e.g. +14155552671)", color = TextMuted) },
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = { if (phoneNumber.isNotBlank()) onRequestLogin(phoneNumber) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Request Gateway OTP Code", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                is SyncState.RequiringOtp, is SyncState.Verifying -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardDark)
+                            .padding(16.dp)
+                    ) {
+                        Text("OTP Code verification. Check your active Telegram client and enter the 5-digit security access code.", color = Color.White)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { otpCode = it },
+                            placeholder = { Text("Enter OTP Code", color = TextMuted) },
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = { if (otpCode.isNotBlank()) onSubmitOtp(otpCode) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                            enabled = syncState !is SyncState.Verifying,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (syncState is SyncState.Verifying) "Verifying Securites..." else "Confirm OTP Connection", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                is SyncState.Connected, is SyncState.Syncing -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardDark)
+                            .padding(16.dp)
+                    ) {
+                        Text("CONNECTION STATUS: SYNC ACTIVE", color = Color(0xFF2ECC71), fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("Your profile is synchronized with EasyTDLib private cloud tunnels. You can backup SQLite table states seamlessly below.", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (syncState is SyncState.Syncing) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Compressing and transmitting tables...", color = CyanAccent, style = MaterialTheme.typography.labelSmall)
+                                    Text("${syncState.progress}%", color = CyanAccent, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { syncState.progress / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = CyanAccent
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = onBackup,
+                                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Upload, contentDescription = null, tint = Color.Black)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Zip Database & Backup to Telegram", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    
+                    Spacer(modifier = Modifier.height(20.dp))
+                    
+                    // Display Visual simulated TDLib registration QR Code block
+                    Text("PAIR NEW TELEGRAM CLIENT (QR CODE)", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardDark)
+                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(64.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("Scan details to link TDLib Desktop", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Text("Click to regenerate session tokens", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
         }
     }
@@ -601,10 +1106,10 @@ fun triggerHapticFeedback(context: Context) {
                 vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(longArrayOf(0, 40), -1)
+                vibrator.vibrate(longArrayOf(0, 45), -1)
             }
         }
     } catch (e: Exception) {
-        // Ignored
+        // Ignored gracefully on older SDKs
     }
 }

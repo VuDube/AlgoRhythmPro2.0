@@ -120,4 +120,11 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+
+  // Media3 ExoPlayer for low-latency & performance-focused audio playback
+  implementation("androidx.media3:media3-exoplayer:1.4.1")
+  implementation("androidx.media3:media3-session:1.4.1")
+
+  // TensorFlow Lite for on-device embedding inference and classification
+  implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

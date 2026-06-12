@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    val repository = DiscoveryRepository(AlgoApplication.instance.database.discoveryDao())
+                    val repository = DiscoveryRepository()
                     val viewModel: AlgoViewModel = viewModel(factory = object : ViewModelProvider.Factory {
                         override fun <T : ViewModel> create(modelClass: Class<T>): T {
                             @Suppress("UNCHECKED_CAST")
@@ -55,12 +55,12 @@ class MainActivity : AppCompatActivity() {
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                             super.onAuthenticationError(errorCode, errString)
                             Toast.makeText(applicationContext, "Authentication error: $errString", Toast.LENGTH_SHORT).show()
-                            viewModel.unlockApp() // Bypass on error for emulator compliance
+                            viewModel.unlockApp(this@MainActivity) // Bypass on error for emulator compliance
                         }
 
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                             super.onAuthenticationSucceeded(result)
-                            viewModel.unlockApp()
+                            viewModel.unlockApp(this@MainActivity)
                         }
 
                         override fun onAuthenticationFailed() {
@@ -78,13 +78,13 @@ class MainActivity : AppCompatActivity() {
                 try {
                     biometricPrompt.authenticate(promptInfo)
                 } catch (e: Exception) {
-                    viewModel.unlockApp()
+                    viewModel.unlockApp(this@MainActivity)
                 }
             }
             else -> {
                 // If not supported on this device/emulator, just unlock for testing
                 Toast.makeText(this, "Biometric unavailable, unlocking.", Toast.LENGTH_SHORT).show()
-                viewModel.unlockApp()
+                viewModel.unlockApp(this)
             }
         }
     }

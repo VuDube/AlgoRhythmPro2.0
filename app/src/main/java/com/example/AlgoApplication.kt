@@ -16,10 +16,23 @@ class AlgoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Load default primary profile database on creation
+        switchDatabaseForProfile(1)
+    }
+
+    /**
+     * Closes the active database instance, launching a completely local sandboxed
+     * database matching the designated profile ID to isolate user discovery histories.
+     */
+    fun switchDatabaseForProfile(profileId: Int) {
+        if (::database.isInitialized) {
+            database.close()
+        }
         database = Room.databaseBuilder(
             this,
             AppDatabase::class.java,
-            "algo_rhythm_db"
-        ).build()
+            "algo_rhythm_profile_$profileId.db"
+        ).fallbackToDestructiveMigration()
+         .build()
     }
 }

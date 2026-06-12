@@ -1,12 +1,23 @@
 package com.example.data
 
+import com.example.AlgoApplication
 import com.example.model.UserDiscovery
 import kotlinx.coroutines.flow.Flow
 
-class DiscoveryRepository(private val discoveryDao: DiscoveryDao) {
-    val allDiscoveries: Flow<List<UserDiscovery>> = discoveryDao.getAllDiscoveries()
+class DiscoveryRepository {
+    
+    private fun activeDao(): DiscoveryDao {
+        return AlgoApplication.instance.database.discoveryDao()
+    }
 
-    suspend fun insert(discovery: UserDiscovery) = discoveryDao.insertDiscovery(discovery)
+    val allDiscoveries: Flow<List<UserDiscovery>>
+        get() = activeDao().getAllDiscoveries()
 
-    suspend fun deleteById(id: Int) = discoveryDao.deleteDiscoveryById(id)
+    suspend fun insert(discovery: UserDiscovery) {
+        activeDao().insertDiscovery(discovery)
+    }
+
+    suspend fun deleteById(id: Int) {
+        activeDao().deleteDiscoveryById(id)
+    }
 }
