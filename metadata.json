@@ -1,0 +1,6 @@
+{
+  "name": "AlgoRhythm Pro",
+  "description": "Local-First Edge-Enhanced music discovery using Native Jetpack Compose, Room DB, Biometrics, and Gemini AI for Rhythm Flow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
