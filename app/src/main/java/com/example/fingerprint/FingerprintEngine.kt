@@ -18,10 +18,14 @@ class DefaultFingerprintEngine : FingerprintEngine {
         this.activeAlgorithm = algorithm
         bufferStore.clear()
         Log.d(TAG, "Fingerprint engine initialized with algorithm code $algorithm")
-        try {
-            AudioFpJni.initFingerprinter(algorithm)
-        } catch (e: UnsatisfiedLinkError) {
-            Log.w(TAG, "Native libaudiofp JNI init omitted: using JVM fallback.")
+        if (AudioFpJni.isLibraryLoaded) {
+            try {
+                AudioFpJni.initFingerprinter(algorithm)
+            } catch (e: UnsatisfiedLinkError) {
+                Log.w(TAG, "Native libaudiofp JNI init omitted: using JVM fallback.")
+            }
+        } else {
+            Log.d(TAG, "Library not loaded: skipping native initFingerprinter.")
         }
     }
 
@@ -29,27 +33,33 @@ class DefaultFingerprintEngine : FingerprintEngine {
         if (bufferStore.size < 1024 * 128) { // Capped stream cache context
             bufferStore.addAll(buffer.toList())
         }
-        try {
-            AudioFpJni.feedPcm(buffer)
-        } catch (e: UnsatisfiedLinkError) {
-            // Safe JVM fallback
+        if (AudioFpJni.isLibraryLoaded) {
+            try {
+                AudioFpJni.feedPcm(buffer)
+            } catch (e: UnsatisfiedLinkError) {
+                // Safe JVM fallback
+            }
         }
     }
 
     override fun getFingerprint(): ByteArray {
-        return try {
-            AudioFpJni.getFingerprint()
-        } catch (e: UnsatisfiedLinkError) {
-            // Safe JVM SHA-256 hash generation of feed cache
-            if (bufferStore.isEmpty()) {
-                return byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7)
-            }
+        if (AudioFpJni.isLibraryLoaded) {
             try {
-                val digest = MessageDigest.getInstance("SHA-256")
-                digest.digest(bufferStore.toByteArray())
-            } catch (ex: Exception) {
-                byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte())
+                return AudioFpJni.getFingerprint()
+            } catch (e: UnsatisfiedLinkError) {
+                // Fall through to JVM fallback below
             }
+        }
+        
+        // Safe JVM SHA-256 hash generation of feed cache
+        if (bufferStore.isEmpty()) {
+            return byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7)
+        }
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.digest(bufferStore.toByteArray())
+        } catch (ex: Exception) {
+            byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte())
         }
     }
 }

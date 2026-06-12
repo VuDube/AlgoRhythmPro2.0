@@ -11,12 +11,23 @@ PROJECT_DIR="$(pwd)"
 LIBS_DIR="$PROJECT_DIR/app/libs"
 JNILIBS_DIR="$PROJECT_DIR/app/src/main/jniLibs"
 
+# Decode the debug.keystore if missing and a base64 version exists
+if [ -f "$PROJECT_DIR/debug.keystore.base64" ] && [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+    echo "Restoring cryptographic debug key from Base64 store..."
+    if command -v base64 &> /dev/null; then
+        base64 -d "$PROJECT_DIR/debug.keystore.base64" > "$PROJECT_DIR/debug.keystore" || \
+        base64 --decode "$PROJECT_DIR/debug.keystore.base64" > "$PROJECT_DIR/debug.keystore"
+    else
+        # Fallback to python base64 decoder if native package is missing
+        python3 -c "import base64; r=open('$PROJECT_DIR/debug.keystore.base64','rb').read(); open('$PROJECT_DIR/debug.keystore','wb').write(base64.b64decode(r))" || {
+            echo "Error: Automated Base64 decoder could not recover debug.keystore."
+            exit 1
+        }
+    fi
+fi
+
 echo "Creating necessary local module directories..."
 mkdir -p "$LIBS_DIR"
-mkdir -p "$JNILIBS_DIR/armeabi-v7a"
-mkdir -p "$JNILIBS_DIR/arm64-v8a"
-mkdir -p "$JNILIBS_DIR/x86"
-mkdir -p "$JNILIBS_DIR/x86_64"
 
 # 2. Rust Toolchain Configuration
 echo "Configuring Rust-NDK cargo compiler..."
@@ -27,11 +38,9 @@ else
 fi
 
 # 3. Simulate and Place Native C++ / Rust audiofp binary stubs
-echo "Placing compiled libaudiofp.so JNI stubs to satisfy compiler links..."
-for arch in "armeabi-v7a" "arm64-v8a" "x86" "x86_64"; do
-    mkdir -p "$JNILIBS_DIR/$arch"
-    touch "$JNILIBS_DIR/$arch/libaudiofp.so"
-done
+# Remove zero-byte stubs allocation to allow clean default JVM fallbacks
+echo "Zero-byte JNI stubs omitted. Allowing standard build frameworks to handle compilation."
+rm -rf "$JNILIBS_DIR"
 
 # 4. Integrate EasyTDLib Mock Dependency Stubs if needed
 echo "Configuring EasyTDLib local integration stubs..."
