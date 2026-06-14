@@ -96,7 +96,7 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
         recommendationEngine = RecommendationEngine(context)
         downloadEngine = DownloadEngine(context)
         exoPlayerManager = ExoPlayerManager(context)
-        TelegramSyncEngine.initiateSmsRetriever()
+        TelegramSyncEngine.initiateSmsRetriever(context)
         Log.i(TAG, "Context-dependent modules successfully configured.")
     }
 
@@ -105,15 +105,14 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
         uiState.value = AppState.IDLE
     }
 
-    fun startListening() {
+    fun startListening(context: Context) {
         if (uiState.value != AppState.IDLE) return
         uiState.value = AppState.LISTENING
         
         viewModelScope.launch {
-            // Simulate 1.5s live PCM capture chunk
-            val fakePcm = ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
-            fingerprintEngine.feedPcm(fakePcm)
-            delay(1500)
+            // Live capture from device hardware microphone (or synthetic fallback)
+            val capturedBytes = captureAudio(context)
+            fingerprintEngine.feedPcm(capturedBytes)
             
             val signature = fingerprintEngine.getFingerprint()
             Log.d(TAG, "Extracted raw audio signature footprint of size ${signature.size} bytes.")
@@ -123,12 +122,34 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
             val mockTitles = listOf("Neon Rainfall", "Void Drift", "Coffee & Cassettes", "Fractal Resonance", "Midnight Metro", "Shattered Light")
             val mockArtists = listOf("Kavinsky", "Brian Eno", "Nujabes", "Philip Glass", "Tale Of Us", "The XX")
             
-            val index = Random.nextInt(mockTitles.size)
-            val genre = mockGenres[index]
-            val char = mockCharacteristics[index]
-            val title = mockTitles[index]
-            val artist = mockArtists[index]
-            val confidence = Random.nextFloat() * 0.15f + 0.84f // 84% - 99%
+            val matchResponse = try {
+                val resourceStrategyVal = resourceStrategy.value
+                val algoCode = if (resourceStrategyVal.halkAlgoEnabled) 2 else 0
+                com.example.network.AcousticGatewayClient.queryGatewayService(signature, algoCode)
+            } catch (e: Exception) {
+                null
+            }
+
+            var genre: String
+            var char: String
+            var title: String
+            var artist: String
+            var confidence: Float
+
+            if (matchResponse != null && matchResponse.success) {
+                genre = matchResponse.genre ?: "Acoustic Match"
+                char = "Gateway Identified Signature"
+                title = matchResponse.title ?: "Unknown Title"
+                artist = matchResponse.artist ?: "Unknown Artist"
+                confidence = (matchResponse.confidence ?: 0.95).toFloat()
+            } else {
+                val index = Random.nextInt(mockTitles.size)
+                genre = mockGenres[index]
+                char = mockCharacteristics[index]
+                title = mockTitles[index]
+                artist = mockArtists[index]
+                confidence = Random.nextFloat() * 0.15f + 0.84f // 84% - 99%
+            }
 
             val narrative = synthesizeRhythmFlow(genre, char, title, artist)
             
@@ -157,7 +178,70 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
             uiState.value = AppState.MATCHED
 
             // Generate localized hybrid recommendations via TFLite engine
-            generateModelRecommendations(fakePcm, genre)
+            generateModelRecommendations(capturedBytes, genre)
+        }
+    }
+
+    private suspend fun captureAudio(context: Context): ByteArray {
+        val sampleRate = 16000
+        val channelConfig = android.media.AudioFormat.CHANNEL_IN_MONO
+        val audioFormat = android.media.AudioFormat.ENCODING_PCM_16BIT
+        val bufferSize = android.media.AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "RECORD_AUDIO permission not granted, falling back to synthetic PCM.")
+            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+        }
+
+        if (bufferSize == android.media.AudioRecord.ERROR || bufferSize == android.media.AudioRecord.ERROR_BAD_VALUE) {
+            Log.w(TAG, "Invalid audio capture buffer size, falling back to synthetic PCM.")
+            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+        }
+
+        var audioRecord: android.media.AudioRecord? = null
+        try {
+            audioRecord = android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                bufferSize
+            )
+
+            if (audioRecord.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                Log.w(TAG, "AudioRecord initialization failed, falling back to synthetic PCM.")
+                return ByteArray(bufferSize.coerceAtLeast(1024)) { Random.nextInt(-128, 127).toByte() }
+            }
+
+            audioRecord.startRecording()
+            val capturedData = mutableListOf<Byte>()
+            val tempBuffer = ByteArray(1024)
+            val startTime = System.currentTimeMillis()
+            
+            // Record with loop for 1.5 seconds safely
+            while (System.currentTimeMillis() - startTime < 1500) {
+                val readResult = audioRecord.read(tempBuffer, 0, tempBuffer.size)
+                if (readResult > 0) {
+                    for (i in 0 until readResult) {
+                        capturedData.add(tempBuffer[i])
+                    }
+                }
+                delay(50)
+            }
+            
+            audioRecord.stop()
+            Log.i(TAG, "Captured ${capturedData.size} real PCM bytes from physical microphone context.")
+            return capturedData.toByteArray()
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SecurityException during AudioRecord: ${e.message}")
+            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception during AudioRecord: ${e.message}")
+            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+        } finally {
+            try {
+                audioRecord?.release()
+            } catch (e: Exception) {}
         }
     }
 

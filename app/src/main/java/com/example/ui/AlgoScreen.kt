@@ -87,7 +87,7 @@ fun AlgoApp(viewModel: AlgoViewModel, onAuthenticate: () -> Unit) {
                         ListeningScreen(
                             state = targetState,
                             profile = activeProfile,
-                            onStartListening = viewModel::startListening,
+                            onStartListening = { viewModel.startListening(context) },
                             onOpenHistory = viewModel::openHistory,
                             onOpenSettings = viewModel::openSettings,
                             onOpenTelegram = viewModel::openTelegram

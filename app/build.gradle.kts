@@ -154,4 +154,7 @@ dependencies {
 
   // TensorFlow Lite for on-device embedding inference and classification
   implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+  // SMS Retriever API
+  implementation(libs.play.services.auth.api.phone)
 }

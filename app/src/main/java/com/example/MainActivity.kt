@@ -25,6 +25,29 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Prompt for RECORD_AUDIO permission on startup to ensure production performance readiness
+        val requestPermissionLauncher = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { isGranted ->
+            if (isGranted) {
+                Toast.makeText(this, "Microphone enabled for authentic music identification", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Microphone access is required for real-time acoustic scanning", Toast.LENGTH_LONG).show()
+            }
+        }
+        
+        try {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+        } catch (e: Exception) {
+            // Safe fallback
+        }
+
         setContent {
             MyApplicationTheme {
                 Surface(

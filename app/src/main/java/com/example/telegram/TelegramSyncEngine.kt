@@ -72,15 +72,27 @@ object TelegramSyncEngine {
         }
     }
 
-    fun initiateSmsRetriever() {
-        Log.d(TAG, "SMS extraction receiver bound to SMS_RETRIEVER_API loops.")
+    fun initiateSmsRetriever(context: Context) {
+        try {
+            val client = com.google.android.gms.auth.api.phone.SmsRetriever.getClient(context)
+            val task = client.startSmsRetriever()
+            task.addOnSuccessListener {
+                Log.d(TAG, "SMS Retriever started successfully. Listening for incoming OTP messages.")
+            }
+            task.addOnFailureListener { e ->
+                Log.e(TAG, "Failed to start SMS Retriever: ${e.message}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error initiating SMS Retriever link: ${e.message}")
+        }
     }
 
     /**
      * Packages Room SQLite tables into a single .zip file on disk
      */
     fun zipDatabase(context: Context): File? {
-        val dbFile = context.getDatabasePath("algo_rhythm_db")
+        val activeProfileId = com.example.biometric.BiometricAuthManager.getActiveProfile().id
+        val dbFile = context.getDatabasePath("algo_rhythm_profile_$activeProfileId.db")
         if (!dbFile.exists()) {
              Log.w(TAG, "Database not formatted yet. Skipping zip packaging.")
              return null
