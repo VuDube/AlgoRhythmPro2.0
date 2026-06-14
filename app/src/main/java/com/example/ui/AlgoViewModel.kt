@@ -245,32 +245,11 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
         }
     }
 
-    private fun generateModelRecommendations(rawPcm: ByteArray, activeGenre: String) {
-        val activeEmbeddings = recommendationEngine?.extractEmbeddings(rawPcm) ?: FloatArray(512)
-        val candidateTracks = listOf(
-            Pair("Retro Waves", "Sunset Cruise"),
-            Pair("Deep Tech", "Underground Echoes"),
-            Pair("Cosmic Pads", "Stars Align"),
-            Pair("Lofi Chill", "Cat Cafe")
-        )
-
-        val recommendationsPool = candidateTracks.map {
-            // Generate deterministic candidate mock embeddings
-            val mockCandidateEmbeds = FloatArray(512) { i ->
-                (Math.cos(i.toDouble() * 0.05).toFloat() * 0.3f) + (if (it.first.startsWith("Retro")) 0.2f else 0.0f)
-            }
-            UserDiscovery(
-                id = Random.nextInt(10000, 99999),
-                trackId = "rec_${System.currentTimeMillis()}_${Random.nextInt(100)}",
-                title = it.second,
-                artist = it.first,
-                genre = activeGenre,
-                confidence = 0.70f + (Random.nextFloat() * 0.15f),
-                narrativeFlow = "Acoustic proximity recommends this track for continuous $activeGenre ambient loop sessions."
-            )
-        }
-
-        recommendations.value = recommendationsPool
+    private suspend fun generateModelRecommendations(rawPcm: ByteArray, activeGenre: String) {
+        val characteristics = "Acoustically matched high-fidelity audio spectrum fingerprint."
+        Log.i(TAG, "Requesting AI recommendations from repository layer for genre '$activeGenre'...")
+        val aiRecommended = repository.fetchAiRecommendations(activeGenre, characteristics)
+        recommendations.value = aiRecommended
     }
 
     fun saveCurrentMatch() {
