@@ -1,5 +1,40 @@
 import java.util.Base64
 
+// Ensure .env is populated from System Environment Variables at compile/build time
+val envFile = file("${rootDir}/.env")
+val envExampleFile = file("${rootDir}/.env.example")
+if (!envFile.exists() && envExampleFile.exists()) {
+  var content = envExampleFile.readText()
+  listOf("GEMINI_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_API_ID", "TELEGRAM_API_HASH").forEach { key ->
+    val value = System.getenv(key)
+    if (!value.isNullOrBlank()) {
+      content = content.replace("$key=MY_$key", "$key=$value")
+                       .replace("$key=placeholder_$key", "$key=$value")
+    }
+  }
+  envFile.writeText(content)
+} else if (envFile.exists()) {
+  var content = envFile.readText()
+  var updated = false
+  listOf("GEMINI_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_API_ID", "TELEGRAM_API_HASH").forEach { key ->
+    val value = System.getenv(key)
+    if (!value.isNullOrBlank()) {
+      val placeholder1 = "$key=MY_$key"
+      val placeholder2 = "$key=placeholder_$key"
+      if (content.contains(placeholder1)) {
+        content = content.replace(placeholder1, "$key=$value")
+        updated = true
+      } else if (content.contains(placeholder2)) {
+        content = content.replace(placeholder2, "$key=$value")
+        updated = true
+      }
+    }
+  }
+  if (updated) {
+    envFile.writeText(content)
+  }
+}
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)

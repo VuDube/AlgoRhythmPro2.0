@@ -36,9 +36,9 @@ class DiscoveryRepository {
      * proper handling of API keys from the .env file for AI-driven music recommendations.
      */
     suspend fun fetchAiRecommendations(genre: String, characteristics: String): List<UserDiscovery> {
-        val apiKey = BuildConfig.GEMINI_API_KEY
+        val apiKey = ConfigVault.getGeminiApiKey()
         if (apiKey.isEmpty() || apiKey.contains("MY_GEMINI_API_KEY")) {
-            android.util.Log.d("DiscoveryRepository", "Gemini API Key is not configured in .env. Falling back to high-fidelity suggestions.")
+            android.util.Log.d("DiscoveryRepository", "Gemini API Key is not configured in ConfigVault. Falling back to high-fidelity suggestions.")
             return getFallbackRecommendations(genre)
         }
 

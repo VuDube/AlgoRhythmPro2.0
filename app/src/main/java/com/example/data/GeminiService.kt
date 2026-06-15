@@ -65,9 +65,9 @@ object RetrofitClient {
 }
 
 suspend fun synthesizeRhythmFlow(genre: String, characteristics: String, title: String, artist: String): String = withContext(Dispatchers.IO) {
-    val apiKey = BuildConfig.GEMINI_API_KEY
+    val apiKey = ConfigVault.getGeminiApiKey()
     if (apiKey.isEmpty() || apiKey.contains("MY_GEMINI_API_KEY")) {
-        return@withContext "Please configure your Gemini API Key in the settings to enable Rhythm Flow generative synthesis."
+        return@withContext "Please configure your Gemini API Key in the Settings Credentials Vault to enable real-time generative narrative synthesis."
     }
     
     val dynamicPrompt = "You are an advanced music analysis AI. Formulate a concise, sophisticated 3-sentence \"Rhythm Flow\" narrative explaining why a user hearing a track with these attributes: Genre: $genre, Characteristics: $characteristics, will match their current environmental mood. Title the track \"$title\" by $artist. Do not use generic introductory phrases."

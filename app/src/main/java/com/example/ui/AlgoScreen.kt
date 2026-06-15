@@ -5,6 +5,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.content.Context
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +43,7 @@ import com.example.biometric.UserSessionProfile
 import com.example.download.DownloadState
 import com.example.model.UserDiscovery
 import com.example.telegram.SyncState
+import com.example.data.ConfigVault
 import kotlinx.coroutines.delay
 
 val CyanAccent = Color(0xFF00F0FF) // Bold Electric Cyan Accent
@@ -842,6 +845,17 @@ fun SettingsVaultScreen(
     onSwitchProfile: (Int) -> Unit,
     onClose: () -> Unit
 ) {
+    var isVaultExpanded by remember { mutableStateOf(false) }
+    var geminiKey by remember { mutableStateOf(ConfigVault.getGeminiApiKey()) }
+    var botToken by remember { mutableStateOf(ConfigVault.getTelegramBotToken()) }
+    var chatId by remember { mutableStateOf(ConfigVault.getTelegramChatId()) }
+    var apiId by remember { mutableStateOf(ConfigVault.getTelegramApiId()) }
+    var apiHash by remember { mutableStateOf(ConfigVault.getTelegramApiHash()) }
+
+    var showGeminiKey by remember { mutableStateOf(false) }
+    var showBotToken by remember { mutableStateOf(false) }
+    var showApiHash by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -865,7 +879,12 @@ fun SettingsVaultScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
             // Multi-Profile Active Container Switcher
             Text("SWITCH SESSION PROFILE", color = TextMuted, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(modifier = Modifier.height(8.dp))
@@ -928,6 +947,170 @@ fun SettingsVaultScreen(
                     Text("Invalidate Local Models weights Cache", color = Color(0xFFE74C3C))
                 }
             }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Expandable Credentials Vault Section
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isVaultExpanded = !isVaultExpanded }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isVaultExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = CyanAccent
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "API CREDENTIALS VAULT",
+                    color = CyanAccent,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+
+            AnimatedVisibility(visible = isVaultExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CardDark)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Manage your API keys and sync credentials locally. Enter them below to override system defaults.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+
+                    OutlinedTextField(
+                        value = geminiKey,
+                        onValueChange = { geminiKey = it },
+                        label = { Text("Gemini API Key", color = TextMuted) },
+                        visualTransformation = if (showGeminiKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                                Icon(
+                                    imageVector = if (showGeminiKey) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = "Toggle key display",
+                                    tint = CyanAccent
+                                )
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateDark,
+                            unfocusedContainerColor = SlateDark,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("gemini_key_input")
+                    )
+
+                    OutlinedTextField(
+                        value = botToken,
+                        onValueChange = { botToken = it },
+                        label = { Text("Telegram Bot Token", color = TextMuted) },
+                        visualTransformation = if (showBotToken) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showBotToken = !showBotToken }) {
+                                Icon(
+                                    imageVector = if (showBotToken) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = "Toggle token display",
+                                    tint = CyanAccent
+                                )
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateDark,
+                            unfocusedContainerColor = SlateDark,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("telegram_bot_token_input")
+                    )
+
+                    OutlinedTextField(
+                        value = chatId,
+                        onValueChange = { chatId = it },
+                        label = { Text("Telegram Chat ID", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateDark,
+                            unfocusedContainerColor = SlateDark,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("telegram_chat_id_input")
+                    )
+
+                    OutlinedTextField(
+                        value = apiId,
+                        onValueChange = { apiId = it },
+                        label = { Text("Telegram API ID", color = TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateDark,
+                            unfocusedContainerColor = SlateDark,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("telegram_api_id_input")
+                    )
+
+                    OutlinedTextField(
+                        value = apiHash,
+                        onValueChange = { apiHash = it },
+                        label = { Text("Telegram API Hash", color = TextMuted) },
+                        visualTransformation = if (showApiHash) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiHash = !showApiHash }) {
+                                Icon(
+                                    imageVector = if (showApiHash) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = "Toggle API hash display",
+                                    tint = CyanAccent
+                                )
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SlateDark,
+                            unfocusedContainerColor = SlateDark,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("telegram_api_hash_input")
+                    )
+
+                    Button(
+                        onClick = {
+                            ConfigVault.saveCredentials(
+                                geminiKey = geminiKey,
+                                botToken = botToken,
+                                chatId = chatId,
+                                apiId = apiId,
+                                apiHash = apiHash
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    ) {
+                        Text("Save Credentials to Vault", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

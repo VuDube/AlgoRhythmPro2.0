@@ -182,7 +182,7 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
         }
     }
 
-    private suspend fun captureAudio(context: Context): ByteArray {
+    private suspend fun captureAudio(context: Context): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val sampleRate = 16000
         val channelConfig = android.media.AudioFormat.CHANNEL_IN_MONO
         val audioFormat = android.media.AudioFormat.ENCODING_PCM_16BIT
@@ -190,12 +190,12 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
         
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "RECORD_AUDIO permission not granted, falling back to synthetic PCM.")
-            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+            return@withContext ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
         }
 
         if (bufferSize == android.media.AudioRecord.ERROR || bufferSize == android.media.AudioRecord.ERROR_BAD_VALUE) {
             Log.w(TAG, "Invalid audio capture buffer size, falling back to synthetic PCM.")
-            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+            return@withContext ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
         }
 
         var audioRecord: android.media.AudioRecord? = null
@@ -210,7 +210,7 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
 
             if (audioRecord.state != android.media.AudioRecord.STATE_INITIALIZED) {
                 Log.w(TAG, "AudioRecord initialization failed, falling back to synthetic PCM.")
-                return ByteArray(bufferSize.coerceAtLeast(1024)) { Random.nextInt(-128, 127).toByte() }
+                return@withContext ByteArray(bufferSize.coerceAtLeast(1024)) { Random.nextInt(-128, 127).toByte() }
             }
 
             audioRecord.startRecording()
@@ -231,13 +231,13 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
             
             audioRecord.stop()
             Log.i(TAG, "Captured ${capturedData.size} real PCM bytes from physical microphone context.")
-            return capturedData.toByteArray()
+            capturedData.toByteArray()
         } catch (e: SecurityException) {
             Log.e(TAG, "SecurityException during AudioRecord: ${e.message}")
-            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+            ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
         } catch (e: Exception) {
             Log.e(TAG, "Exception during AudioRecord: ${e.message}")
-            return ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
+            ByteArray(4096) { Random.nextInt(-128, 127).toByte() }
         } finally {
             try {
                 audioRecord?.release()
@@ -303,12 +303,20 @@ class AlgoViewModel(private val repository: DiscoveryRepository) : ViewModel() {
             extractedUrl = if (endIdx != -1) track.narrativeFlow.substring(idx, endIdx) else track.narrativeFlow.substring(idx)
         }
 
-        if (extractedUrl != null) {
+        val context = AlgoApplication.instance
+        val localDir = java.io.File(context.cacheDir, "algo_downloads")
+        val cachedFile = java.io.File(localDir, "track_${track.trackId}.mp3")
+
+        if (cachedFile.exists()) {
+            Log.i(TAG, "Local cache HIT for track playback: playing downloaded file at ${cachedFile.absolutePath}")
+            exoPlayerManager?.play(cachedFile.absolutePath)
+            playingTrackId.value = track.trackId
+        } else if (extractedUrl != null) {
             exoPlayerManager?.playUrl(extractedUrl)
             playingTrackId.value = track.trackId
         } else {
             // Simulated local offline playback
-            Log.d(TAG, "No remote streaming link found: playing mock digital signal synthesizer.")
+            Log.d(TAG, "No remote streaming link found and no local cache: playing mock digital signal synthesizer.")
             playingTrackId.value = track.trackId
         }
     }

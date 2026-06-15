@@ -18,7 +18,28 @@ class ExoPlayerManager(private val context: Context) {
 
     init {
         try {
-            exoPlayer = ExoPlayer.Builder(context).build().apply {
+            val strategy = com.example.lowram.LowRamOptimizer.getDeviceResourceStrategy(context)
+            val isLowRam = strategy.halkAlgoEnabled
+            
+            val builder = ExoPlayer.Builder(context)
+            if (isLowRam) {
+                val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, 65536)
+                val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setAllocator(allocator)
+                    .setBufferDurationsMs(
+                        2000,   // Min buffer duration (msec)
+                        5000,   // Max buffer duration (msec)
+                        1000,   // Buffer for playback (msec)
+                        1500    // Buffer for playback after rebuffer (msec)
+                    )
+                    .setTargetBufferBytes(2 * 1024 * 1024) // Limit buffer dynamically to 2MB to reduce GC stutter
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+                builder.setLoadControl(loadControl)
+                Log.i(TAG, "Low-end device constraints active. ExoPlayer load control optimized for a 2MB total buffer.")
+            }
+
+            exoPlayer = builder.build().apply {
                 repeatMode = Player.REPEAT_MODE_OFF
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {

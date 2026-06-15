@@ -3,6 +3,7 @@ package com.example.telegram
 import android.content.Context
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.ConfigVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -40,7 +41,7 @@ object TelegramSyncEngine {
 
     private val apiId: Int
         get() {
-            val configId = BuildConfig.TELEGRAM_API_ID
+            val configId = ConfigVault.getTelegramApiId()
             return if (configId.isNotBlank() && !configId.contains("MY_TELEGRAM_API_ID")) {
                 configId.toIntOrNull() ?: 1234567
             } else {
@@ -50,7 +51,7 @@ object TelegramSyncEngine {
 
     private val apiHash: String
         get() {
-            val configHash = BuildConfig.TELEGRAM_API_HASH
+            val configHash = ConfigVault.getTelegramApiHash()
             return if (configHash.isNotBlank() && !configHash.contains("MY_TELEGRAM_API_HASH")) {
                 configHash
             } else {
@@ -72,18 +73,75 @@ object TelegramSyncEngine {
         }
     }
 
+    class SmsRetrieverReceiver : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            if (com.google.android.gms.auth.api.phone.SmsRetriever.SMS_RETRIEVED_ACTION == intent.action) {
+                val extras = intent.extras
+                val status = extras?.get(com.google.android.gms.auth.api.phone.SmsRetriever.EXTRA_STATUS) as? com.google.android.gms.common.api.Status
+                when (status?.statusCode) {
+                    com.google.android.gms.common.api.CommonStatusCodes.SUCCESS -> {
+                        val message = extras.get(com.google.android.gms.auth.api.phone.SmsRetriever.EXTRA_SMS_MESSAGE) as? String
+                        Log.i("SmsRetrieverReceiver", "SMS body received: $message")
+                        if (message != null) {
+                            val pattern = java.util.regex.Pattern.compile("(\\b\\d{5}\\b)")
+                            val matcher = pattern.matcher(message)
+                            if (matcher.find()) {
+                                val otp = matcher.group(1)
+                                if (otp != null) {
+                                    Log.i("SmsRetrieverReceiver", "Automatically extracted OTP: $otp. Syncing...")
+                                    submitOtp(otp)
+                                }
+                            }
+                        }
+                    }
+                    com.google.android.gms.common.api.CommonStatusCodes.TIMEOUT -> {
+                        Log.w("SmsRetrieverReceiver", "SMS Retriever timed out waiting for broadcast.")
+                    }
+                }
+            }
+        }
+    }
+
+    private var receiver: SmsRetrieverReceiver? = null
+
     fun initiateSmsRetriever(context: Context) {
         try {
             val client = com.google.android.gms.auth.api.phone.SmsRetriever.getClient(context)
             val task = client.startSmsRetriever()
             task.addOnSuccessListener {
                 Log.d(TAG, "SMS Retriever started successfully. Listening for incoming OTP messages.")
+                registerReceiver(context)
             }
             task.addOnFailureListener { e ->
                 Log.e(TAG, "Failed to start SMS Retriever: ${e.message}")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error initiating SMS Retriever link: ${e.message}")
+        }
+    }
+
+    private fun registerReceiver(context: Context) {
+        if (receiver == null) {
+            receiver = SmsRetrieverReceiver()
+            val intentFilter = android.content.IntentFilter(com.google.android.gms.auth.api.phone.SmsRetriever.SMS_RETRIEVED_ACTION)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, intentFilter, Context.RECEIVER_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, intentFilter)
+            }
+            Log.i(TAG, "SmsRetrieverReceiver dynamically registered with RECEIVER_EXPORTED flag.")
+        }
+    }
+
+    fun unregisterReceiver(context: Context) {
+        receiver?.let {
+            try {
+                context.unregisterReceiver(it)
+                receiver = null
+                Log.i(TAG, "SmsRetrieverReceiver successfully unregistered.")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error unregistering SMS receiver: ${e.message}")
+            }
         }
     }
 
@@ -128,8 +186,8 @@ object TelegramSyncEngine {
         scope.launch {
             try {
                 _syncState.value = SyncState.Syncing(40)
-                val botToken = BuildConfig.TELEGRAM_BOT_TOKEN
-                val chatId = BuildConfig.TELEGRAM_CHAT_ID
+                val botToken = ConfigVault.getTelegramBotToken()
+                val chatId = ConfigVault.getTelegramChatId()
 
                 if (botToken.isNotBlank() && !botToken.contains("MY_TELEGRAM_BOT_TOKEN") &&
                     chatId.isNotBlank() && !chatId.contains("MY_TELEGRAM_CHAT_ID")) {
