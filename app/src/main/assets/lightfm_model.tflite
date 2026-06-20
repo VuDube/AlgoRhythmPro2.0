@@ -1,0 +1,1 @@
+Model file placeholder for on-device collaborative filtering using AlgoRhythm RecommendationEngine. Gracefully falls back to high-fidelity on-device Kotlin recommendations.

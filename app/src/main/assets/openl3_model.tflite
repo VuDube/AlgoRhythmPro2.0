@@ -1,0 +1,1 @@
+Model file placeholder for on-device inference using AlgoRhythm RecommendationEngine. Gracefully falls back to high-fidelity on-device Kotlin embeddings.
