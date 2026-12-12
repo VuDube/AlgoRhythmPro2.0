@@ -16,3 +16,10 @@
 local.properties
 .env
 debug.keystore
+.env
+.cxx
+*.jks
+*.keystore
+debug.keystore*
+schemas/
+!app/schemas/

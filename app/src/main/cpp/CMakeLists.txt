@@ -1,18 +1,52 @@
 cmake_minimum_required(VERSION 3.22.1)
-project("audiofp")
+project("audiofp" LANGUAGES C CXX)
 
-# Build the native library
+set(CHROMAPRINT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/chromaprint/src)
+
 add_library(
     audiofp
     SHARED
-    audiofp.cpp
+    algorhythm_jni.cpp
+    ${CHROMAPRINT_DIR}/audio_processor.cpp
+    ${CHROMAPRINT_DIR}/chroma.cpp
+    ${CHROMAPRINT_DIR}/chroma_resampler.cpp
+    ${CHROMAPRINT_DIR}/chroma_filter.cpp
+    ${CHROMAPRINT_DIR}/spectrum.cpp
+    ${CHROMAPRINT_DIR}/fft.cpp
+    ${CHROMAPRINT_DIR}/fft_lib_kissfft.cpp
+    ${CHROMAPRINT_DIR}/fingerprinter.cpp
+    ${CHROMAPRINT_DIR}/fingerprinter_configuration.cpp
+    ${CHROMAPRINT_DIR}/image_builder.cpp
+    ${CHROMAPRINT_DIR}/simhash.cpp
+    ${CHROMAPRINT_DIR}/silence_remover.cpp
+    ${CHROMAPRINT_DIR}/fingerprint_calculator.cpp
+    ${CHROMAPRINT_DIR}/fingerprint_compressor.cpp
+    ${CHROMAPRINT_DIR}/fingerprint_decompressor.cpp
+    ${CHROMAPRINT_DIR}/fingerprint_matcher.cpp
+    ${CHROMAPRINT_DIR}/chromaprint.cpp
+    ${CHROMAPRINT_DIR}/utils/base64.cpp
+    ${CHROMAPRINT_DIR}/avresample/resample2.c
+    ${CHROMAPRINT_DIR}/3rdparty/kissfft/kiss_fft.c
+    ${CHROMAPRINT_DIR}/3rdparty/kissfft/tools/kiss_fftr.c
 )
 
-# Search and link Android NDK logging system
-find_library(
-    log-lib
-    log
+target_include_directories(
+    audiofp
+    PRIVATE
+    ${CHROMAPRINT_DIR}
+    ${CHROMAPRINT_DIR}/3rdparty/kissfft
 )
+
+target_compile_definitions(
+    audiofp
+    PRIVATE
+    HAVE_ROUND=1
+    HAVE_LRINTF=1
+    USE_KISSFFT=1
+    NDEBUG
+)
+
+find_library(log-lib log)
 
 target_link_libraries(
     audiofp

@@ -1,3 +1,111 @@
 <resources>
     <string name="app_name">AlgoRhythm Pro</string>
+
+    <string name="tab_listen">Listen</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_discover">Discover</string>
+    <string name="tab_profile">You</string>
+
+    <string name="unlock_title">Unlock AlgoRhythm</string>
+    <string name="unlock_subtitle">Confirm it\'s you to open your music space</string>
+    <string name="unlock_action">Unlock</string>
+
+    <string name="listen_idle_hint">Tap the button and let the music play</string>
+    <string name="listen_tagline">A few seconds of sound is all it takes</string>
+    <string name="listen_listening">Listening…</string>
+    <string name="listen_no_match">That one didn\'t ring a bell. Try moving closer to the sound.</string>
+    <string name="listen_start">TAP TO LISTEN</string>
+    <string name="listen_stop">TAP TO STOP</string>
+
+    <string name="match_identified">SONG FOUND</string>
+    <string name="match_strength">Match strength %1$d%%</string>
+    <string name="match_find_similar">Find similar songs</string>
+
+    <string name="latest_match_label">Latest find</string>
+
+    <string name="library_search_hint">Search your songs</string>
+    <string name="library_empty_title">Your library is empty</string>
+    <string name="library_empty_hint">Every song you identify lands here, ready to replay anytime.</string>
+    <string name="library_search_empty">Nothing matches that search</string>
+    <string name="download_progress">Saving song… %1$d%%</string>
+    <string name="download_done">Saved to your music folder: %1$s</string>
+
+    <string name="discover_similar_title">Songs like %1$s</string>
+    <string name="discover_similar_title_generic">Songs like your latest find</string>
+    <string name="discover_similar_hint">Let AlgoRhythm suggest tracks that match the mood of what you just heard.</string>
+    <string name="discover_find_similar_action">Suggest songs</string>
+    <string name="discover_refresh_action">Suggest more</string>
+    <string name="discover_search_title">Look up any song</string>
+    <string name="discover_search_hint">Search by song or artist and play a preview instantly.</string>
+    <string name="discover_search_field_hint">Song or artist name</string>
+
+    <string name="profiles_title">Listening profiles</string>
+    <string name="profiles_private_hint">Each profile keeps its own history, separate from the others.</string>
+
+    <string name="connections_title">Connections</string>
+    <string name="connections_hint">Add your personal keys to unlock song insights and secure backups. They stay on this device only.</string>
+    <string name="connection_recognition">Song recognition key</string>
+    <string name="connection_insights">Song insights key</string>
+    <string name="connection_backup">Backup chat</string>
+    <string name="connection_backup_address">Backup destination</string>
+    <string name="connection_backup_key">Backup access key</string>
+    <string name="connection_state_on">Connected</string>
+    <string name="connection_state_off">Not set</string>
+    <string name="connection_save_action">Save keys</string>
+
+    <string name="security_title">Security</string>
+    <string name="security_lock_title">Lock the app</string>
+    <string name="security_lock_hint">Ask for your fingerprint or screen lock when opening AlgoRhythm.</string>
+
+    <string name="backup_title">Backup &amp; restore</string>
+    <string name="backup_hint">Keep a safe copy of your library in your private chat, and bring it back on any device.</string>
+    <string name="backup_last_time">Last backup: %1$s</string>
+    <string name="backup_action">Back up now</string>
+    <string name="restore_action">Restore</string>
+
+    <string name="danger_title">Danger zone</string>
+    <string name="danger_clear_hint">Remove every song from this profile\'s history. This cannot be undone.</string>
+    <string name="danger_clear_action">Clear history</string>
+    <string name="danger_clear_confirm_title">Clear this history?</string>
+    <string name="danger_clear_confirm_text">Every song in this profile will be removed permanently.</string>
+
+    <string name="about_title">About</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_attribution">Song recognition powered by AcoustID and MusicBrainz. Song previews provided by the iTunes Store.</string>
+
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_download">Save song</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_search">Search</string>
+    <string name="action_cancel">Cancel</string>
+
+    <string name="error_engine_unavailable">The listening engine isn\'t available on this device.</string>
+    <string name="error_microphone_permission">AlgoRhythm needs microphone access to hear the music.</string>
+    <string name="error_microphone_unavailable">The microphone couldn\'t start. Try again.</string>
+    <string name="error_clip_too_short">Not enough music captured. Hold still and try again.</string>
+    <string name="error_key_missing">Add your song recognition key in You → Connections to identify songs.</string>
+    <string name="error_network">Couldn\'t reach the song service. Check your connection and try again.</string>
+    <string name="error_service">The song service had a hiccup. Please try again.</string>
+    <string name="status_found_adding_details">Found it! Gathering the details…</string>
+
+    <string name="notif_channel_name">Song recognition</string>
+    <string name="notif_listening_title">Listening for music</string>
+    <string name="notif_listening_text">AlgoRhythm is listening for the song around you</string>
+    <string name="notif_no_music_heard">No music heard. Try again closer to the sound.</string>
+    <string name="notif_engine_unavailable">Song recognition isn\'t available on this device.</string>
+    <string name="notif_clip_too_short">Not enough music captured. Try again.</string>
+    <string name="notif_found_song">%1$s — %2$s</string>
+    <string name="notif_no_match_found">No match found for that song.</string>
+    <string name="notif_service_key_missing">Add your song recognition key to identify songs.</string>
+    <string name="notif_recognition_unavailable">Song recognition is temporarily unavailable. Try again.</string>
+
+    <string name="widget_listen_label">Listen now</string>
+    <string name="widget_listen_description">Identify the music playing around you</string>
+    <string name="tile_listen_label">Listen now</string>
+    <string name="tile_listen_description">Identify the music playing around you</string>
+    <string name="shortcut_listen_short_label">Listen</string>
+    <string name="shortcut_listen_long_label">Identify music around you</string>
+    <string name="shortcut_listen_disabled">Listening is unavailable</string>
 </resources>
