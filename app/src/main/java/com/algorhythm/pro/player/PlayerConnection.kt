@@ -2,9 +2,9 @@ package com.algorhythm.pro.player
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.core.net.toUri
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -38,7 +38,7 @@ class PlayerConnection(context: Context) {
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
-            .setArtworkUri(artworkUrl?.let { Uri.parse(it) })
+            .setArtworkUri(artworkUrl?.toUri())
             .build()
         val item = MediaItem.Builder()
             .setUri(url)

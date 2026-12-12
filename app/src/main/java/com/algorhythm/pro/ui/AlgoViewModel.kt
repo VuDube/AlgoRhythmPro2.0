@@ -24,8 +24,15 @@ import com.algorhythm.pro.network.ITunesDefaultClient
 import com.algorhythm.pro.network.ITunesTrack
 import com.algorhythm.pro.player.PlayerConnection
 import com.algorhythm.pro.recognition.AudioCaptureEngine
+import com.algorhythm.pro.telegram.BackupWorker
 import com.algorhythm.pro.telegram.SyncState
 import com.algorhythm.pro.telegram.TelegramSyncEngine
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,6 +129,10 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     val nowPlayingId: StateFlow<String?> = _nowPlayingId.asStateFlow()
 
     private var listeningJob: Job? = null
+
+    private companion object {
+        const val BACKUP_WORK_NAME = "telegram_backup"
+    }
 
     fun startListening() {
         val app = getApplication<Application>()
@@ -315,6 +326,27 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     fun saveCredentials(geminiKey: String, acoustidKey: String, botToken: String, chatId: String) {
         ConfigVault.saveCredentials(geminiKey, acoustidKey, botToken, chatId)
         _configSnapshot.value = loadConfigSnapshot()
+        schedulePeriodicBackup(_configSnapshot.value.telegramConfigured)
+    }
+
+    private fun schedulePeriodicBackup(configured: Boolean) {
+        val workManager = WorkManager.getInstance(getApplication())
+        if (configured) {
+            val request = PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                BACKUP_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        } else {
+            workManager.cancelUniqueWork(BACKUP_WORK_NAME)
+        }
     }
 
     fun setVaultLock(enabled: Boolean) {
@@ -344,8 +376,11 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         vaultLockEnabled = ConfigVault.isVaultLockEnabled()
     )
 
+    init {
+        schedulePeriodicBackup(ConfigVault.isTelegramConfigured())
+    }
+
     override fun onCleared() {
         playerConnection.release()
-        super.onCleared()
     }
 }

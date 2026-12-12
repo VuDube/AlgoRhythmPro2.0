@@ -21,8 +21,6 @@
     <string name="match_strength">Match strength %1$d%%</string>
     <string name="match_find_similar">Find similar songs</string>
 
-    <string name="latest_match_label">Latest find</string>
-
     <string name="library_search_hint">Search your songs</string>
     <string name="library_empty_title">Your library is empty</string>
     <string name="library_empty_hint">Every song you identify lands here, ready to replay anytime.</string>
@@ -104,7 +102,6 @@
     <string name="widget_listen_label">Listen now</string>
     <string name="widget_listen_description">Identify the music playing around you</string>
     <string name="tile_listen_label">Listen now</string>
-    <string name="tile_listen_description">Identify the music playing around you</string>
     <string name="shortcut_listen_short_label">Listen</string>
     <string name="shortcut_listen_long_label">Identify music around you</string>
     <string name="shortcut_listen_disabled">Listening is unavailable</string>

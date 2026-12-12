@@ -4,10 +4,8 @@ import android.content.Intent
 import android.os.Build
 import android.annotation.SuppressLint
 import android.service.quicksettings.TileService
-import androidx.annotation.RequiresApi
 import com.algorhythm.pro.MainActivity
 
-@RequiresApi(Build.VERSION_CODES.N)
 class ListenTileService : TileService() {
 
     @SuppressLint("StartActivityAndCollapseDeprecated")

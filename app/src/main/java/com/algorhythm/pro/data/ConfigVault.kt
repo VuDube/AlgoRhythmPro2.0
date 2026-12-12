@@ -1,6 +1,7 @@
 package com.algorhythm.pro.data
 
 import android.content.Context
+import androidx.core.content.edit
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -18,6 +19,7 @@ object ConfigVault {
     private const val MASTER_KEY_ALIAS = "algorhythm_config_master_key"
     private const val ENCRYPTION_PREFIX = "enc1:"
     private const val GCM_TAG_BITS = 128
+    private const val TAG = "AlgoRhythm_Vault"
 
     private const val KEY_GEMINI_API_KEY = "gemini_api_key"
     private const val KEY_ACOUSTID_CLIENT_KEY = "acoustid_client_key"
@@ -44,8 +46,9 @@ object ConfigVault {
             .getBoolean(KEY_VAULT_LOCK_ENABLED, true)
 
     fun setVaultLockEnabled(enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_VAULT_LOCK_ENABLED, enabled).apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_VAULT_LOCK_ENABLED, enabled)
+        }
     }
 
     fun isTelegramConfigured(): Boolean = !getTelegramBotToken().isPlaceholderOrBlank() &&
@@ -62,12 +65,20 @@ object ConfigVault {
         chatId: String
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString(KEY_GEMINI_API_KEY, encryptIfPossible(geminiKey.trim()))
-            .putString(KEY_ACOUSTID_CLIENT_KEY, encryptIfPossible(acoustidKey.trim()))
-            .putString(KEY_TELEGRAM_BOT_TOKEN, encryptIfPossible(botToken.trim()))
-            .putString(KEY_TELEGRAM_CHAT_ID, encryptIfPossible(chatId.trim()))
-            .apply()
+        prefs.edit {
+            putStoredValue(KEY_GEMINI_API_KEY, geminiKey.trim())
+            putStoredValue(KEY_ACOUSTID_CLIENT_KEY, acoustidKey.trim())
+            putStoredValue(KEY_TELEGRAM_BOT_TOKEN, botToken.trim())
+            putStoredValue(KEY_TELEGRAM_CHAT_ID, chatId.trim())
+        }
+    }
+
+    private fun android.content.SharedPreferences.Editor.putStoredValue(key: String, value: String) {
+        if (value.isBlank()) {
+            putString(key, "")
+        } else {
+            encryptIfPossible(value)?.let { putString(key, it) }
+        }
     }
 
     private fun String.isPlaceholderOrBlank(): Boolean =
@@ -85,7 +96,7 @@ object ConfigVault {
         return stored
     }
 
-    private fun encryptIfPossible(plainText: String): String {
+    private fun encryptIfPossible(plainText: String): String? {
         if (plainText.isBlank()) return ""
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -97,7 +108,8 @@ object ConfigVault {
             cipherText.copyInto(payload, iv.size)
             ENCRYPTION_PREFIX + Base64.encodeToString(payload, Base64.NO_WRAP)
         } catch (e: Exception) {
-            plainText
+            android.util.Log.w(TAG, "Secure storage unavailable; value not saved")
+            null
         }
     }
 

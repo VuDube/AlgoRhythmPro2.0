@@ -2,6 +2,7 @@ package com.algorhythm.pro
 
 import android.app.Application
 import android.content.Context
+import androidx.core.content.edit
 import androidx.room.Room
 import com.algorhythm.pro.data.AppDatabase
 import com.algorhythm.pro.data.AppDatabaseMigrations
@@ -28,7 +29,7 @@ class AlgoApplication : Application() {
         if (::database.isInitialized) {
             database.close()
         }
-        profilePrefs.edit().putInt(KEY_ACTIVE_PROFILE, profileId).apply()
+        profilePrefs.edit { putInt(KEY_ACTIVE_PROFILE, profileId) }
         openProfileDatabase(profileId)
     }
 

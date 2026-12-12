@@ -8,6 +8,10 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build, Test & Package
@@ -28,9 +32,6 @@ jobs:
 
     - name: Setup Gradle (with dependency caching)
       uses: gradle/actions/setup-gradle@v4
-
-    - name: Setup Android SDK Environment
-      uses: android-actions/setup-android@v3
 
     - name: Accept Android SDK Licenses
       run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true

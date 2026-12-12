@@ -3,6 +3,7 @@ package com.algorhythm.pro.telegram
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.algorhythm.pro.data.ConfigVault
 
 class BackupWorker(
     context: Context,
@@ -10,6 +11,9 @@ class BackupWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!ConfigVault.isTelegramConfigured()) {
+            return Result.success()
+        }
         val state = TelegramSyncEngine.backup(applicationContext)
         return when (state) {
             is SyncState.Success -> Result.success()

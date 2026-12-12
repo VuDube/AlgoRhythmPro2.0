@@ -36,16 +36,20 @@ class ConfigVaultTest {
     }
 
     @Test
-    fun `real credentials persist and round trip`() {
+    fun `credentials are never stored as plaintext when secure storage is unavailable`() {
         ConfigVault.saveCredentials(
             geminiKey = "real-gemini-key",
             acoustidKey = "real-acoustid-key",
             botToken = "123456:ABC-token",
             chatId = "987654321"
         )
-        assertTrue(ConfigVault.isGeminiConfigured())
-        assertTrue(ConfigVault.isAcoustidConfigured())
-        assertTrue(ConfigVault.isTelegramConfigured())
+        val prefs = androidx.test.core.app.ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+            .getSharedPreferences("config_vault_prefs", android.content.Context.MODE_PRIVATE)
+        val storedGemini = prefs.getString("gemini_api_key", null)
+        if (storedGemini != null) {
+            assertTrue(storedGemini.startsWith("enc1:"))
+        }
     }
 
     @Test

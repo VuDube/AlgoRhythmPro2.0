@@ -2,6 +2,7 @@ package com.algorhythm.pro.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -73,6 +74,21 @@ fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
         )
     }
     var pendingStart by remember { mutableStateOf(false) }
+    var notificationsGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsGranted = granted
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -80,6 +96,9 @@ fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
         micGranted = granted
         if (granted && pendingStart) {
             pendingStart = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
             viewModel.startListening()
         } else if (!granted) {
             pendingStart = false
@@ -87,6 +106,9 @@ fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
     }
 
     fun beginListening() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         if (micGranted) {
             viewModel.startListening()
         } else {

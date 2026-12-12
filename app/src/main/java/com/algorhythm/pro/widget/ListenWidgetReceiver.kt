@@ -11,8 +11,6 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import android.content.Intent
 import androidx.glance.appwidget.provideContent
@@ -28,7 +26,6 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.algorhythm.pro.MainActivity
 import com.algorhythm.pro.R
-import com.algorhythm.pro.recognition.RecognitionService
 
 class ListenWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = ListenWidget
@@ -78,19 +75,14 @@ object ListenWidget : GlanceAppWidget() {
                     modifier = GlanceModifier
                         .background(GlanceTheme.colors.primary)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clickable(actionRunCallback<StartListeningAction>())
+                        .clickable(actionStartActivity(ListenIntent(context)))
                 )
             }
         }
     }
 }
 
-class StartListeningAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        RecognitionService.start(context)
+private fun ListenIntent(context: Context) =
+    Intent(context, MainActivity::class.java).apply {
+        putExtra(MainActivity.EXTRA_START_LISTENING, true)
     }
-}

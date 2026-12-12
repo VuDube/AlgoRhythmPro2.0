@@ -1,6 +1,7 @@
 package com.algorhythm.pro.telegram
 
 import android.content.Context
+import androidx.core.content.edit
 import android.util.Log
 import com.algorhythm.pro.AlgoApplication
 import com.algorhythm.pro.data.ConfigVault
@@ -239,8 +240,9 @@ object TelegramSyncEngine {
     }
 
     private fun markLastBackupTime(context: Context) {
-        context.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE)
-            .edit().putLong("last_backup_time", System.currentTimeMillis()).apply()
+        context.getSharedPreferences("backup_prefs", Context.MODE_PRIVATE).edit {
+            putLong("last_backup_time", System.currentTimeMillis())
+        }
     }
 
     fun lastBackupTime(context: Context): Long =
