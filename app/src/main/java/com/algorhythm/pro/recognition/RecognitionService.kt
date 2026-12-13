@@ -14,9 +14,9 @@ import androidx.core.app.NotificationCompat
 import com.algorhythm.pro.MainActivity
 import com.algorhythm.pro.R
 import com.algorhythm.pro.data.DiscoveryRepository
-import com.algorhythm.pro.fingerprint.AudioFpJni
-import com.algorhythm.pro.identification.IdentificationRepository
+import com.algorhythm.pro.data.RemoteConfig
 import com.algorhythm.pro.identification.IdentificationResult
+import com.algorhythm.pro.identification.IdentificationRepository
 import com.algorhythm.pro.model.UserDiscovery
 import com.algorhythm.pro.network.ITunesDefaultClient
 import com.algorhythm.pro.network.ITunesTrack
@@ -29,8 +29,12 @@ import kotlinx.coroutines.launch
 class RecognitionService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val captureEngine = AudioCaptureEngine()
-    private val identificationRepository = IdentificationRepository()
+    private val liveEngine by lazy {
+        LiveRecognitionEngine(
+            context = this,
+            remoteConfig = RemoteConfig(applicationContext)
+        )
+    }
     private val discoveryRepository = DiscoveryRepository()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -48,45 +52,27 @@ class RecognitionService : Service() {
     }
 
     private suspend fun runIdentificationCycle() {
-        val capture = captureEngine.capture(
-            context = this,
-            durationSeconds = 10
-        )
-        if (capture.pcm.isEmpty()) {
-            notifyResult(getString(R.string.notif_no_music_heard), null)
-            return
-        }
-        if (!AudioFpJni.isLibraryLoaded) {
-            notifyResult(getString(R.string.notif_engine_unavailable), null)
-            return
-        }
-        val fingerprint = AudioFpJni.computeFingerprint(capture.pcm, capture.sampleRate)
-        if (fingerprint.isNullOrBlank()) {
-            notifyResult(getString(R.string.notif_clip_too_short), null)
-            return
-        }
-
-        when (val result = identificationRepository.identify(fingerprint, capture.durationSeconds)) {
-            is IdentificationResult.Match -> {
+        when (val result = liveEngine.recognize()) {
+            is LiveResult.Match -> {
                 val enrichment = enrichWithPreview(result.track.title, result.track.artist)
                 val narrative = com.algorhythm.pro.data.synthesizeRhythmFlow(
-                    result.track.genre,
+                    enrichment?.primaryGenreName.orEmpty(),
                     "Identified from ambient audio",
                     result.track.title,
                     result.track.artist
                 )
                 val discovery = UserDiscovery(
-                    trackId = result.track.mbid ?: "track_${System.currentTimeMillis()}",
+                    trackId = result.track.trackKey ?: "track_${System.currentTimeMillis()}",
                     title = result.track.title,
                     artist = result.track.artist,
-                    album = result.track.album,
-                    genre = result.track.genre,
-                    confidence = result.track.score,
+                    album = "",
+                    genre = enrichment?.primaryGenreName.orEmpty(),
+                    confidence = 1f,
                     narrativeFlow = narrative,
                     streamUrl = enrichment?.previewUrl,
-                    artworkUrl = enrichment?.artworkUrlLarge,
-                    mbid = result.track.mbid,
-                    acoustid = result.track.acoustid,
+                    artworkUrl = enrichment?.artworkUrlLarge ?: result.track.artworkUrl,
+                    mbid = null,
+                    acoustid = null,
                     identifiedAt = System.currentTimeMillis()
                 )
                 discoveryRepository.insert(discovery)
@@ -96,15 +82,20 @@ class RecognitionService : Service() {
                 )
             }
 
-            IdentificationResult.NoMatch ->
+            LiveResult.NoMatch ->
                 notifyResult(getString(R.string.notif_no_match_found), null)
 
-            is IdentificationResult.Failure ->
+            is LiveResult.Failure ->
                 notifyResult(
                     when (result.reason) {
-                        IdentificationResult.Reason.MISSING_API_KEY ->
-                            getString(R.string.notif_service_key_missing)
-                        else -> getString(R.string.notif_recognition_unavailable)
+                        LiveResult.Reason.NO_AUDIO ->
+                            getString(R.string.notif_no_music_heard)
+                        LiveResult.Reason.DISABLED ->
+                            getString(R.string.notif_recognition_paused)
+                        LiveResult.Reason.RATE_LIMITED ->
+                            getString(R.string.notif_service_busy)
+                        LiveResult.Reason.NETWORK_ERROR ->
+                            getString(R.string.notif_recognition_unavailable)
                     },
                     null
                 )

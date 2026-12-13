@@ -1,5 +1,7 @@
 package com.algorhythm.pro.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +41,7 @@ import com.algorhythm.pro.download.DownloadState
 import com.algorhythm.pro.model.UserDiscovery
 import com.algorhythm.pro.ui.AlgoViewModel
 import com.algorhythm.pro.ui.DiscoveryArtwork
+import com.algorhythm.pro.ui.LibraryMatchState
 import com.algorhythm.pro.ui.MatchStrengthLabel
 
 @Composable
@@ -46,6 +50,15 @@ fun LibraryScreen(viewModel: AlgoViewModel) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val nowPlayingId by viewModel.nowPlayingId.collectAsStateWithLifecycle()
     val downloadStatus by viewModel.downloadStatus.collectAsStateWithLifecycle()
+    val libraryMatch by viewModel.libraryMatchState.collectAsStateWithLifecycle()
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.matchFromFiles(uris)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(
@@ -69,6 +82,38 @@ fun LibraryScreen(viewModel: AlgoViewModel) {
             singleLine = true
         )
         Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(
+                onClick = { filePicker.launch(arrayOf("audio/*")) },
+                enabled = libraryMatch !is LibraryMatchState.Matching
+            ) {
+                Text(stringResource(R.string.library_match_action))
+            }
+        }
+        when (val state = libraryMatch) {
+            is LibraryMatchState.Matching -> Text(
+                text = stringResource(R.string.library_match_running),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            is LibraryMatchState.Done -> Text(
+                text = stringResource(R.string.library_match_done, state.matchedCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            is LibraryMatchState.Failed -> Text(
+                text = state.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            LibraryMatchState.Idle -> Unit
+        }
         DownloadBanner(downloadStatus)
         if (results.isEmpty()) {
             EmptyLibrary(hasQuery = query.isNotBlank())

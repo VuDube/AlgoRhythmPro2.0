@@ -1,6 +1,7 @@
 package com.algorhythm.pro.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.algorhythm.pro.AlgoApplication
@@ -10,20 +11,23 @@ import com.algorhythm.pro.biometric.UserSessionProfile
 import com.algorhythm.pro.data.ConfigSnapshot
 import com.algorhythm.pro.data.ConfigVault
 import com.algorhythm.pro.data.DiscoveryRepository
+import com.algorhythm.pro.data.RemoteConfig
 import com.algorhythm.pro.data.synthesizeRhythmFlow
 import com.algorhythm.pro.download.DownloadEngine
 import com.algorhythm.pro.download.DownloadState
-import com.algorhythm.pro.fingerprint.AudioFpJni
 import com.algorhythm.pro.identification.IdentifiedTrack
-import com.algorhythm.pro.identification.IdentificationRepository
 import com.algorhythm.pro.identification.IdentificationResult
+import com.algorhythm.pro.identification.LibraryMatchEngine
 import com.algorhythm.pro.lowram.LowRamOptimizer
 import com.algorhythm.pro.lowram.ResourceStrategy
 import com.algorhythm.pro.model.UserDiscovery
 import com.algorhythm.pro.network.ITunesDefaultClient
 import com.algorhythm.pro.network.ITunesTrack
+import com.algorhythm.pro.network.LrcLibClient
+import com.algorhythm.pro.network.ShazamMatchResult
 import com.algorhythm.pro.player.PlayerConnection
-import com.algorhythm.pro.recognition.AudioCaptureEngine
+import com.algorhythm.pro.recognition.LiveRecognitionEngine
+import com.algorhythm.pro.recognition.LiveResult
 import com.algorhythm.pro.telegram.BackupWorker
 import com.algorhythm.pro.telegram.SyncState
 import com.algorhythm.pro.telegram.TelegramSyncEngine
@@ -44,7 +48,20 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+sealed interface LyricsState {
+    data object Hidden : LyricsState
+    data object Loading : LyricsState
+    data class Ready(val lyrics: String) : LyricsState
+    data object Unavailable : LyricsState
+}
+
+sealed interface LibraryMatchState {
+    data object Idle : LibraryMatchState
+    data object Matching : LibraryMatchState
+    data class Done(val matchedCount: Int) : LibraryMatchState
+    data class Failed(val message: String) : LibraryMatchState
+}
 
 sealed interface ListenPhase {
     data object Idle : ListenPhase
@@ -57,8 +74,12 @@ sealed interface ListenPhase {
 class AlgoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val discoveryRepository = DiscoveryRepository()
-    private val identificationRepository = IdentificationRepository()
-    private val captureEngine = AudioCaptureEngine()
+    private val liveEngine: LiveRecognitionEngine by lazy {
+        LiveRecognitionEngine(
+            context = application,
+            remoteConfig = RemoteConfig(application)
+        )
+    }
     private val playerConnection = PlayerConnection(application)
     private val downloadEngine = DownloadEngine(application)
 
@@ -128,6 +149,16 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     private val _nowPlayingId = MutableStateFlow<String?>(null)
     val nowPlayingId: StateFlow<String?> = _nowPlayingId.asStateFlow()
 
+    private val _lyricsState = MutableStateFlow<LyricsState>(LyricsState.Hidden)
+    val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
+
+    private var lyricsJob: Job? = null
+
+    private val _libraryMatchState = MutableStateFlow<LibraryMatchState>(LibraryMatchState.Idle)
+    val libraryMatchState: StateFlow<LibraryMatchState> = _libraryMatchState.asStateFlow()
+
+    private var libraryMatchJob: Job? = null
+
     private var listeningJob: Job? = null
 
     private companion object {
@@ -137,52 +168,108 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     fun startListening() {
         val app = getApplication<Application>()
         if (listeningJob?.isActive == true) return
-        if (!AudioFpJni.isLibraryLoaded) {
-            _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_engine_unavailable))
-            return
-        }
         _statusMessage.value = null
         _listenPhase.value = ListenPhase.Listening
         _amplitude.value = 0f
         listeningJob = viewModelScope.launch {
-            val capture = captureEngine.capture(
-                context = app,
-                durationSeconds = resourceStrategy.captureDurationSeconds
-            ) { value -> _amplitude.value = value }
-
-            if (capture.permissionDenied) {
-                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_microphone_permission))
-                return@launch
-            }
-            if (capture.pcm.isEmpty()) {
-                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_microphone_unavailable))
-                return@launch
-            }
-
-            val fingerprint = withContext(Dispatchers.Default) {
-                AudioFpJni.computeFingerprint(capture.pcm, capture.sampleRate)
-            }
-            if (fingerprint.isNullOrBlank()) {
-                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_clip_too_short))
-                return@launch
-            }
-
-            when (val result = identificationRepository.identify(fingerprint, capture.durationSeconds)) {
-                is IdentificationResult.Match -> finalizeMatch(result.track)
-                IdentificationResult.NoMatch ->
+            when (val result = liveEngine.recognize { value -> _amplitude.value = value }) {
+                is LiveResult.Match -> finalizeMatch(result.track)
+                LiveResult.NoMatch ->
                     _listenPhase.value = ListenPhase.NoMatch
-                is IdentificationResult.Failure ->
+                is LiveResult.Failure ->
                     _listenPhase.value = ListenPhase.Failed(
                         app.getString(
                             when (result.reason) {
-                                IdentificationResult.Reason.MISSING_API_KEY -> R.string.error_key_missing
-                                IdentificationResult.Reason.NETWORK_ERROR -> R.string.error_network
-                                IdentificationResult.Reason.SERVICE_ERROR -> R.string.error_service
+                                LiveResult.Reason.NO_AUDIO -> R.string.error_microphone_unavailable
+                                LiveResult.Reason.DISABLED -> R.string.error_recognition_paused
+                                LiveResult.Reason.RATE_LIMITED -> R.string.error_service
+                                LiveResult.Reason.NETWORK_ERROR -> R.string.error_network
                             }
                         )
                     )
             }
         }
+    }
+
+    fun showLyrics(discovery: UserDiscovery) {
+        lyricsJob?.cancel()
+        _lyricsState.value = LyricsState.Loading
+        lyricsJob = viewModelScope.launch {
+            _lyricsState.value = try {
+                val track = LrcLibClient.service.getLyrics(
+                    artistName = discovery.artist,
+                    trackName = discovery.title
+                )
+                val lyrics = track.readableLyrics()
+                if (lyrics.isNullOrBlank()) LyricsState.Unavailable else LyricsState.Ready(lyrics)
+            } catch (e: Exception) {
+                try {
+                    val results = LrcLibClient.service.searchLyrics("${discovery.artist} ${discovery.title}")
+                    val lyrics = results.firstOrNull { it.plainLyrics != null || it.syncedLyrics != null }?.readableLyrics()
+                    if (lyrics.isNullOrBlank()) LyricsState.Unavailable else LyricsState.Ready(lyrics)
+                } catch (e2: Exception) {
+                    LyricsState.Unavailable
+                }
+            }
+        }
+    }
+
+    fun hideLyrics() {
+        lyricsJob?.cancel()
+        _lyricsState.value = LyricsState.Hidden
+    }
+
+    fun matchFromFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || libraryMatchJob?.isActive == true) return
+        val app = getApplication<Application>()
+        _libraryMatchState.value = LibraryMatchState.Matching
+        libraryMatchJob = viewModelScope.launch {
+            val engine = LibraryMatchEngine()
+            var matched = 0
+            for (uri in uris) {
+                val result = engine.identifyFile(app, uri)
+                if (result is IdentificationResult.Match) {
+                    saveLibraryMatch(result.track)
+                    matched++
+                }
+            }
+            _libraryMatchState.value = if (matched > 0) {
+                LibraryMatchState.Done(matched)
+            } else {
+                LibraryMatchState.Failed(app.getString(R.string.library_match_no_match))
+            }
+        }
+    }
+
+    fun clearLibraryMatch() {
+        libraryMatchJob?.cancel()
+        _libraryMatchState.value = LibraryMatchState.Idle
+    }
+
+    private suspend fun saveLibraryMatch(track: IdentifiedTrack) {
+        val app = getApplication<Application>()
+        val enrichment = try {
+            ITunesDefaultClient.service.searchTrack("${track.artist} ${track.title}", limit = 1)
+                .results.firstOrNull()
+        } catch (e: Exception) {
+            null
+        }
+        val narrative = synthesizeRhythmFlow(track.genre, "", track.title, track.artist)
+        val discovery = UserDiscovery(
+            trackId = track.mbid ?: "track_${System.currentTimeMillis()}",
+            title = track.title,
+            artist = track.artist,
+            album = track.album.ifBlank { enrichment?.collectionName.orEmpty() },
+            genre = track.genre.ifBlank { enrichment?.primaryGenreName.orEmpty() },
+            confidence = track.score,
+            narrativeFlow = narrative,
+            streamUrl = enrichment?.previewUrl,
+            artworkUrl = enrichment?.artworkUrlLarge,
+            mbid = track.mbid,
+            acoustid = track.acoustid,
+            identifiedAt = System.currentTimeMillis()
+        )
+        discoveryRepository.insert(discovery)
     }
 
     fun cancelListening() {
@@ -202,7 +289,7 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = null
     }
 
-    private suspend fun finalizeMatch(track: IdentifiedTrack) {
+    private suspend fun finalizeMatch(track: ShazamMatchResult) {
         val app = getApplication<Application>()
         _statusMessage.value = app.getString(R.string.status_found_adding_details)
 
@@ -213,20 +300,25 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
 
-        val narrative = synthesizeRhythmFlow(track.genre, "", track.title, track.artist)
+        val narrative = synthesizeRhythmFlow(
+            enrichment?.primaryGenreName.orEmpty(),
+            "",
+            track.title,
+            track.artist
+        )
 
         val discovery = UserDiscovery(
-            trackId = track.mbid ?: "track_${System.currentTimeMillis()}",
+            trackId = track.trackKey ?: "track_${System.currentTimeMillis()}",
             title = track.title,
             artist = track.artist,
-            album = track.album.ifBlank { enrichment?.collectionName.orEmpty() },
-            genre = track.genre.ifBlank { enrichment?.primaryGenreName.orEmpty() },
-            confidence = track.score,
+            album = enrichment?.collectionName.orEmpty(),
+            genre = enrichment?.primaryGenreName.orEmpty(),
+            confidence = 1f,
             narrativeFlow = narrative,
             streamUrl = enrichment?.previewUrl,
-            artworkUrl = enrichment?.artworkUrlLarge,
-            mbid = track.mbid,
-            acoustid = track.acoustid,
+            artworkUrl = enrichment?.artworkUrlLarge ?: track.artworkUrl,
+            mbid = null,
+            acoustid = null,
             identifiedAt = System.currentTimeMillis()
         )
         val savedId = discoveryRepository.insert(discovery)
