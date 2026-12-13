@@ -12,6 +12,9 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build, Test & Package
@@ -83,13 +86,26 @@ jobs:
           app/build/outputs/apk/release/*.apk
           app/build/outputs/bundle/release/*.aab
 
+    - name: Name Release Artifacts
+      if: startsWith(github.ref, 'refs/tags/')
+      run: |
+        mkdir -p "$RUNNER_TEMP/release"
+        VERSION="${GITHUB_REF_NAME#v}"
+        for f in app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab; do
+          [ -e "$f" ] || continue
+          ext="${f##*.}"
+          cp "$f" "$RUNNER_TEMP/release/AlgoRhythmPro-${VERSION}.${ext}"
+        done
+        ls -la "$RUNNER_TEMP/release"
+
     - name: Publish GitHub Release
       if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v2
       with:
+        name: "AlgoRhythm Pro ${{ github.ref_name }}"
         files: |
-          app/build/outputs/apk/release/*.apk
-          app/build/outputs/bundle/release/*.aab
+          ${{ runner.temp }}/release/*
+        fail_on_unmatched_files: true
         generate_release_notes: true
         draft: false
         prerelease: false
