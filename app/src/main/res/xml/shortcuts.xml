@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="listen_now"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_listening"
+        android:shortcutShortLabel="@string/shortcut_listen_short_label"
+        android:shortcutLongLabel="@string/shortcut_listen_long_label"
+        android:shortcutDisabledMessage="@string/shortcut_listen_disabled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.algorhythm.pro"
+            android:targetClass="com.algorhythm.pro.MainActivity">
+            <extra
+                android:name="com.algorhythm.pro.extra.START_LISTENING"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

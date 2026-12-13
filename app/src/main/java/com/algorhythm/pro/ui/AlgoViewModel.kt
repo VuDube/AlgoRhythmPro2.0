@@ -1,0 +1,386 @@
+package com.algorhythm.pro.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.algorhythm.pro.AlgoApplication
+import com.algorhythm.pro.R
+import com.algorhythm.pro.biometric.BiometricAuthManager
+import com.algorhythm.pro.biometric.UserSessionProfile
+import com.algorhythm.pro.data.ConfigSnapshot
+import com.algorhythm.pro.data.ConfigVault
+import com.algorhythm.pro.data.DiscoveryRepository
+import com.algorhythm.pro.data.synthesizeRhythmFlow
+import com.algorhythm.pro.download.DownloadEngine
+import com.algorhythm.pro.download.DownloadState
+import com.algorhythm.pro.fingerprint.AudioFpJni
+import com.algorhythm.pro.identification.IdentifiedTrack
+import com.algorhythm.pro.identification.IdentificationRepository
+import com.algorhythm.pro.identification.IdentificationResult
+import com.algorhythm.pro.lowram.LowRamOptimizer
+import com.algorhythm.pro.lowram.ResourceStrategy
+import com.algorhythm.pro.model.UserDiscovery
+import com.algorhythm.pro.network.ITunesDefaultClient
+import com.algorhythm.pro.network.ITunesTrack
+import com.algorhythm.pro.player.PlayerConnection
+import com.algorhythm.pro.recognition.AudioCaptureEngine
+import com.algorhythm.pro.telegram.BackupWorker
+import com.algorhythm.pro.telegram.SyncState
+import com.algorhythm.pro.telegram.TelegramSyncEngine
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed interface ListenPhase {
+    data object Idle : ListenPhase
+    data object Listening : ListenPhase
+    data class Matched(val discovery: UserDiscovery) : ListenPhase
+    data object NoMatch : ListenPhase
+    data class Failed(val message: String) : ListenPhase
+}
+
+class AlgoViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val discoveryRepository = DiscoveryRepository()
+    private val identificationRepository = IdentificationRepository()
+    private val captureEngine = AudioCaptureEngine()
+    private val playerConnection = PlayerConnection(application)
+    private val downloadEngine = DownloadEngine(application)
+
+    val resourceStrategy: ResourceStrategy =
+        LowRamOptimizer.getDeviceResourceStrategy(application)
+
+    val profiles: List<UserSessionProfile> = BiometricAuthManager.sessionProfiles
+
+    private val profileIdFlow = MutableStateFlow(AlgoApplication.instance.activeProfileId)
+    private val databaseTick = MutableStateFlow(0)
+    private val profileStream = combine(profileIdFlow, databaseTick) { id, _ -> id }
+
+    val activeProfile: StateFlow<UserSessionProfile> = profileStream
+        .map { id ->
+            BiometricAuthManager.sessionProfiles.firstOrNull { it.id == id }
+                ?: BiometricAuthManager.sessionProfiles.first()
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BiometricAuthManager.sessionProfiles.first())
+
+    val library: StateFlow<List<UserDiscovery>> = profileStream
+        .flatMapLatest { discoveryRepository.observeAll() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val searchQueryFlow = MutableStateFlow("")
+
+    val searchResults: StateFlow<List<UserDiscovery>> = combine(profileStream, searchQueryFlow) { _, q -> q }
+        .flatMapLatest { query ->
+            if (query.isBlank()) discoveryRepository.observeAll() else discoveryRepository.search(query)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val searchQuery: StateFlow<String> = searchQueryFlow.asStateFlow()
+
+    val latestDiscovery: StateFlow<UserDiscovery?> = profileStream
+        .flatMapLatest { discoveryRepository.observeLatest() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _listenPhase = MutableStateFlow<ListenPhase>(ListenPhase.Idle)
+    val listenPhase: StateFlow<ListenPhase> = _listenPhase.asStateFlow()
+
+    private val _amplitude = MutableStateFlow(0f)
+    val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    val downloadStatus: StateFlow<DownloadState> = downloadEngine.downloadStatus
+
+    private val _recommendations = MutableStateFlow<List<UserDiscovery>>(emptyList())
+    val recommendations: StateFlow<List<UserDiscovery>> = _recommendations.asStateFlow()
+
+    private val _recommendationsLoading = MutableStateFlow(false)
+    val recommendationsLoading: StateFlow<Boolean> = _recommendationsLoading.asStateFlow()
+
+    private val _itunesResults = MutableStateFlow<List<ITunesTrack>>(emptyList())
+    val itunesResults: StateFlow<List<ITunesTrack>> = _itunesResults.asStateFlow()
+
+    private val _itunesSearching = MutableStateFlow(false)
+    val itunesSearching: StateFlow<Boolean> = _itunesSearching.asStateFlow()
+
+    private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
+    val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    private val _configSnapshot = MutableStateFlow(loadConfigSnapshot())
+    val configSnapshot: StateFlow<ConfigSnapshot> = _configSnapshot.asStateFlow()
+
+    private val _nowPlayingId = MutableStateFlow<String?>(null)
+    val nowPlayingId: StateFlow<String?> = _nowPlayingId.asStateFlow()
+
+    private var listeningJob: Job? = null
+
+    private companion object {
+        const val BACKUP_WORK_NAME = "telegram_backup"
+    }
+
+    fun startListening() {
+        val app = getApplication<Application>()
+        if (listeningJob?.isActive == true) return
+        if (!AudioFpJni.isLibraryLoaded) {
+            _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_engine_unavailable))
+            return
+        }
+        _statusMessage.value = null
+        _listenPhase.value = ListenPhase.Listening
+        _amplitude.value = 0f
+        listeningJob = viewModelScope.launch {
+            val capture = captureEngine.capture(
+                context = app,
+                durationSeconds = resourceStrategy.captureDurationSeconds
+            ) { value -> _amplitude.value = value }
+
+            if (capture.permissionDenied) {
+                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_microphone_permission))
+                return@launch
+            }
+            if (capture.pcm.isEmpty()) {
+                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_microphone_unavailable))
+                return@launch
+            }
+
+            val fingerprint = withContext(Dispatchers.Default) {
+                AudioFpJni.computeFingerprint(capture.pcm, capture.sampleRate)
+            }
+            if (fingerprint.isNullOrBlank()) {
+                _listenPhase.value = ListenPhase.Failed(app.getString(R.string.error_clip_too_short))
+                return@launch
+            }
+
+            when (val result = identificationRepository.identify(fingerprint, capture.durationSeconds)) {
+                is IdentificationResult.Match -> finalizeMatch(result.track)
+                IdentificationResult.NoMatch ->
+                    _listenPhase.value = ListenPhase.NoMatch
+                is IdentificationResult.Failure ->
+                    _listenPhase.value = ListenPhase.Failed(
+                        app.getString(
+                            when (result.reason) {
+                                IdentificationResult.Reason.MISSING_API_KEY -> R.string.error_key_missing
+                                IdentificationResult.Reason.NETWORK_ERROR -> R.string.error_network
+                                IdentificationResult.Reason.SERVICE_ERROR -> R.string.error_service
+                            }
+                        )
+                    )
+            }
+        }
+    }
+
+    fun cancelListening() {
+        listeningJob?.cancel()
+        listeningJob = null
+        _listenPhase.value = ListenPhase.Idle
+        _statusMessage.value = null
+    }
+
+    fun dismissMatch() {
+        if (_listenPhase.value is ListenPhase.Matched) {
+            _listenPhase.value = ListenPhase.Idle
+        }
+    }
+
+    fun clearStatus() {
+        _statusMessage.value = null
+    }
+
+    private suspend fun finalizeMatch(track: IdentifiedTrack) {
+        val app = getApplication<Application>()
+        _statusMessage.value = app.getString(R.string.status_found_adding_details)
+
+        val enrichment = try {
+            ITunesDefaultClient.service.searchTrack("${track.artist} ${track.title}", limit = 1)
+                .results.firstOrNull()
+        } catch (e: Exception) {
+            null
+        }
+
+        val narrative = synthesizeRhythmFlow(track.genre, "", track.title, track.artist)
+
+        val discovery = UserDiscovery(
+            trackId = track.mbid ?: "track_${System.currentTimeMillis()}",
+            title = track.title,
+            artist = track.artist,
+            album = track.album.ifBlank { enrichment?.collectionName.orEmpty() },
+            genre = track.genre.ifBlank { enrichment?.primaryGenreName.orEmpty() },
+            confidence = track.score,
+            narrativeFlow = narrative,
+            streamUrl = enrichment?.previewUrl,
+            artworkUrl = enrichment?.artworkUrlLarge,
+            mbid = track.mbid,
+            acoustid = track.acoustid,
+            identifiedAt = System.currentTimeMillis()
+        )
+        val savedId = discoveryRepository.insert(discovery)
+        _listenPhase.value = ListenPhase.Matched(discovery.copy(id = savedId.toInt()))
+        _statusMessage.value = null
+    }
+
+    fun switchProfile(profileId: Int) {
+        if (profileIdFlow.value == profileId) return
+        AlgoApplication.instance.switchDatabaseForProfile(profileId)
+        profileIdFlow.value = profileId
+        _recommendations.value = emptyList()
+        _listenPhase.value = ListenPhase.Idle
+    }
+
+    fun searchLibrary(query: String) {
+        searchQueryFlow.value = query
+    }
+
+    fun deleteDiscovery(id: Int) {
+        viewModelScope.launch {
+            discoveryRepository.deleteById(id)
+            if ((_listenPhase.value as? ListenPhase.Matched)?.discovery?.id == id) {
+                _listenPhase.value = ListenPhase.Idle
+            }
+        }
+    }
+
+    fun clearLibrary() {
+        viewModelScope.launch {
+            discoveryRepository.clearAll()
+            _listenPhase.value = ListenPhase.Idle
+        }
+    }
+
+    fun playPreview(discovery: UserDiscovery) {
+        val url = discovery.streamUrl ?: return
+        playerConnection.playUrl(url, discovery.title, discovery.artist, discovery.artworkUrl)
+        _nowPlayingId.value = discovery.trackId
+    }
+
+    fun pausePreview() {
+        playerConnection.pause()
+        _nowPlayingId.value = null
+    }
+
+    fun resumePreview() {
+        playerConnection.resume()
+    }
+
+    fun downloadTrack(discovery: UserDiscovery) {
+        downloadEngine.startDownload(
+            trackId = discovery.trackId,
+            streamUrl = discovery.streamUrl,
+            title = discovery.title,
+            artist = discovery.artist
+        )
+    }
+
+    fun loadRecommendations(genre: String, characteristics: String) {
+        if (_recommendationsLoading.value) return
+        viewModelScope.launch {
+            _recommendationsLoading.value = true
+            _recommendations.value = discoveryRepository.fetchAiRecommendations(genre, characteristics)
+            _recommendationsLoading.value = false
+        }
+    }
+
+    fun clearRecommendations() {
+        _recommendations.value = emptyList()
+    }
+
+    fun searchITunes(query: String) {
+        if (query.isBlank() || _itunesSearching.value) return
+        viewModelScope.launch {
+            _itunesSearching.value = true
+            _itunesResults.value = try {
+                ITunesDefaultClient.service.searchTrack(query, limit = 15).results
+            } catch (e: Exception) {
+                emptyList()
+            }
+            _itunesSearching.value = false
+        }
+    }
+
+    fun playITunesPreview(track: ITunesTrack) {
+        val url = track.previewUrl ?: return
+        playerConnection.playUrl(
+            url,
+            track.trackName.orEmpty(),
+            track.artistName.orEmpty(),
+            track.artworkUrlLarge
+        )
+        _nowPlayingId.value = track.trackId?.toString()
+    }
+
+    fun saveCredentials(geminiKey: String, acoustidKey: String, botToken: String, chatId: String) {
+        ConfigVault.saveCredentials(geminiKey, acoustidKey, botToken, chatId)
+        _configSnapshot.value = loadConfigSnapshot()
+        schedulePeriodicBackup(_configSnapshot.value.telegramConfigured)
+    }
+
+    private fun schedulePeriodicBackup(configured: Boolean) {
+        val workManager = WorkManager.getInstance(getApplication())
+        if (configured) {
+            val request = PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                BACKUP_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        } else {
+            workManager.cancelUniqueWork(BACKUP_WORK_NAME)
+        }
+    }
+
+    fun setVaultLock(enabled: Boolean) {
+        ConfigVault.setVaultLockEnabled(enabled)
+        _configSnapshot.value = loadConfigSnapshot()
+    }
+
+    fun backupNow() {
+        if (_syncState.value is SyncState.Working) return
+        viewModelScope.launch {
+            _syncState.value = TelegramSyncEngine.backup(getApplication())
+        }
+    }
+
+    fun restoreBackup() {
+        if (_syncState.value is SyncState.Working) return
+        viewModelScope.launch {
+            _syncState.value = TelegramSyncEngine.restoreLatestBackup(getApplication())
+            databaseTick.value += 1
+        }
+    }
+
+    private fun loadConfigSnapshot(): ConfigSnapshot = ConfigSnapshot(
+        geminiConfigured = ConfigVault.isGeminiConfigured(),
+        acoustidConfigured = ConfigVault.isAcoustidConfigured(),
+        telegramConfigured = ConfigVault.isTelegramConfigured(),
+        vaultLockEnabled = ConfigVault.isVaultLockEnabled()
+    )
+
+    init {
+        schedulePeriodicBackup(ConfigVault.isTelegramConfigured())
+    }
+
+    override fun onCleared() {
+        playerConnection.release()
+    }
+}
