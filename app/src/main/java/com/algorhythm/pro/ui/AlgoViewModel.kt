@@ -25,9 +25,15 @@ import com.algorhythm.pro.network.ITunesDefaultClient
 import com.algorhythm.pro.network.ITunesTrack
 import com.algorhythm.pro.network.LrcLibClient
 import com.algorhythm.pro.network.ShazamMatchResult
+import com.algorhythm.pro.cactus.AgentTools
+import com.algorhythm.pro.cactus.CactusEngine
+import com.algorhythm.pro.cactus.IntelligenceGate
+import com.algorhythm.pro.cactus.IntelligenceResult
 import com.algorhythm.pro.identification.ArtworkResolver
+import com.algorhythm.pro.imaging.YuvToRgb
 import com.algorhythm.pro.player.PlayerConnection
 import com.algorhythm.pro.player.PlaybackSnapshot
+import com.algorhythm.pro.recognition.AudioCaptureEngine
 import com.algorhythm.pro.recognition.LiveRecognitionEngine
 import com.algorhythm.pro.recognition.LiveResult
 import com.algorhythm.pro.telegram.BackupWorker
@@ -56,6 +62,21 @@ sealed interface LyricsState {
     data object Loading : LyricsState
     data class Ready(val lyrics: String) : LyricsState
     data object Unavailable : LyricsState
+}
+
+sealed interface VoiceSearchState {
+    data object Idle : VoiceSearchState
+    data object Listening : VoiceSearchState
+    data object Transcribing : VoiceSearchState
+    data class Done(val query: String) : VoiceSearchState
+    data class Failed(val message: String) : VoiceSearchState
+}
+
+sealed interface VisualMatchState {
+    data object Idle : VisualMatchState
+    data object Analyzing : VisualMatchState
+    data class Ready(val query: String, val sourceHint: String) : VisualMatchState
+    data class Failed(val message: String) : VisualMatchState
 }
 
 sealed interface LibraryMatchState {
@@ -163,10 +184,38 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var listeningJob: Job? = null
 
+    private val _unifiedQuery = MutableStateFlow("")
+    val unifiedQuery: StateFlow<String> = _unifiedQuery.asStateFlow()
+
+    val unifiedLocalResults: StateFlow<List<UserDiscovery>> = _unifiedQuery
+        .flatMapLatest { query ->
+            if (query.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList()) else discoveryRepository.search(query)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _unifiedExternalResults = MutableStateFlow<List<ITunesTrack>>(emptyList())
+    val unifiedExternalResults: StateFlow<List<ITunesTrack>> = _unifiedExternalResults.asStateFlow()
+
+    private val _unifiedSearching = MutableStateFlow(false)
+    val unifiedSearching: StateFlow<Boolean> = _unifiedSearching.asStateFlow()
+
+    private val _voiceSearchState = MutableStateFlow<VoiceSearchState>(VoiceSearchState.Idle)
+    val voiceSearchState: StateFlow<VoiceSearchState> = _voiceSearchState.asStateFlow()
+
+    private val _visualMatchState = MutableStateFlow<VisualMatchState>(VisualMatchState.Idle)
+    val visualMatchState: StateFlow<VisualMatchState> = _visualMatchState.asStateFlow()
+
+    private val voiceCaptureEngine = AudioCaptureEngine()
+    private var voiceJob: Job? = null
+
     val playback: StateFlow<PlaybackSnapshot> = playerConnection.playback
 
     private companion object {
         const val BACKUP_WORK_NAME = "telegram_backup"
+        const val VISUAL_SYSTEM_PROMPT =
+            "You resolve what the camera saw into a music search. Call resolve_music_query with " +
+                "whatever artist, album, track titles or barcode digits are present. " +
+                "Use empty strings for anything not visible."
     }
 
     fun startListening() {
@@ -531,6 +580,200 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearRecommendations() {
         _recommendations.value = emptyList()
+    }
+
+    fun setUnifiedQuery(query: String) {
+        _unifiedQuery.value = query
+        if (query.isBlank()) {
+            _unifiedExternalResults.value = emptyList()
+        } else {
+            searchITunesInternal(query)
+        }
+    }
+
+    fun clearUnifiedSearch() {
+        _unifiedQuery.value = ""
+        _unifiedExternalResults.value = emptyList()
+        _voiceSearchState.value = VoiceSearchState.Idle
+        _visualMatchState.value = VisualMatchState.Idle
+    }
+
+    private fun searchITunesInternal(query: String) {
+        if (_unifiedSearching.value) return
+        viewModelScope.launch {
+            _unifiedSearching.value = true
+            _unifiedExternalResults.value = try {
+                ITunesDefaultClient.service.searchTrack(query, limit = 15).results
+            } catch (e: Exception) {
+                emptyList()
+            }
+            _unifiedSearching.value = false
+        }
+    }
+
+    fun intelligenceAvailable(): Boolean {
+        val app = getApplication<Application>()
+        val assets: List<String> = runCatching { app.assets.list("models").orEmpty().toList() }.getOrDefault(emptyList())
+        val support = IntelligenceGate.evaluate(
+            abiSupported = CactusEngine.getInstance(app).isSupported,
+            assetPaths = assets,
+            deviceCapable = IntelligenceGate.isDeviceCapable(app),
+            featureEnabled = remotePolicy().voiceEnabled
+        )
+        return support.available
+    }
+
+    fun visualAvailable(): Boolean {
+        val app = getApplication<Application>()
+        val assets: List<String> = runCatching { app.assets.list("models").orEmpty().toList() }.getOrDefault(emptyList())
+        val support = IntelligenceGate.evaluate(
+            abiSupported = CactusEngine.getInstance(app).isSupported,
+            assetPaths = assets,
+            deviceCapable = IntelligenceGate.isDeviceCapable(app),
+            featureEnabled = remotePolicy().visualEnabled
+        )
+        return support.available
+    }
+
+    private fun remotePolicy(): com.algorhythm.pro.data.LiveLookupPolicy =
+        liveEngine.policySnapshot()
+
+    fun startVoiceSearch() {
+        if (voiceJob?.isActive == true) return
+        val app = getApplication<Application>()
+        if (!intelligenceAvailable()) {
+            _voiceSearchState.value = VoiceSearchState.Failed(app.getString(R.string.error_voice_unavailable))
+            return
+        }
+        voiceJob = viewModelScope.launch {
+            _voiceSearchState.value = VoiceSearchState.Listening
+            val capture = voiceCaptureEngine.capture(app, durationSeconds = 4, sampleRate = 16000)
+            if (capture.pcm.isEmpty()) {
+                _voiceSearchState.value = VoiceSearchState.Failed(
+                    app.getString(R.string.error_microphone_unavailable)
+                )
+                return@launch
+            }
+            _voiceSearchState.value = VoiceSearchState.Transcribing
+            val pcm = com.algorhythm.pro.cactus.AudioVectors.toFloatPcm(capture.pcm)
+            when (val result = CactusEngine.getInstance(app).transcribe(pcm)) {
+                is IntelligenceResult.Success -> {
+                    val query = result.value.text.trim()
+                    if (query.isBlank()) {
+                        _voiceSearchState.value = VoiceSearchState.Failed(
+                            app.getString(R.string.error_voice_no_speech)
+                        )
+                    } else {
+                        _voiceSearchState.value = VoiceSearchState.Done(query)
+                        setUnifiedQuery(query)
+                    }
+                }
+                is IntelligenceResult.Failure -> {
+                    _voiceSearchState.value = VoiceSearchState.Failed(
+                        app.getString(R.string.error_service)
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetVoiceSearch() {
+        voiceJob?.cancel()
+        _voiceSearchState.value = VoiceSearchState.Idle
+    }
+    fun clearVisualMatch() {
+        _visualMatchState.value = VisualMatchState.Idle
+    }
+
+    fun runVisualMatch(
+        yPlane: ByteArray,
+        uPlane: ByteArray,
+        vPlane: ByteArray,
+        width: Int,
+        height: Int,
+        yRowStride: Int,
+        uvRowStride: Int,
+        uvPixelStride: Int,
+        barcode: String?
+    ) {
+        if (_visualMatchState.value is VisualMatchState.Analyzing) return
+        val app = getApplication<Application>()
+        if (!visualAvailable()) {
+            _visualMatchState.value = VisualMatchState.Failed(app.getString(R.string.error_visual_unavailable))
+            return
+        }
+        viewModelScope.launch {
+            _visualMatchState.value = VisualMatchState.Analyzing
+            val rgb = YuvToRgb.convert(
+                yPlane, uPlane, vPlane, width, height, yRowStride, uvRowStride, uvPixelStride
+            )
+            val engine = CactusEngine.getInstance(app)
+            val describe = engine.describeImage(
+                rgb = rgb,
+                width = width,
+                height = height,
+                keywords = listOf("album cover", "record sleeve", "tracklist", "barcode", "poster")
+            )
+            val description = when (describe) {
+                is IntelligenceResult.Success -> describe.value
+                is IntelligenceResult.Failure -> ""
+            }
+            val extractionInput = buildString {
+                append("Visual scene: ")
+                append(description.ifBlank { app.getString(R.string.visual_no_scene) })
+                barcode?.let { append(" Decoded barcode digits: $it") }
+            }
+            val turn = engine.runAgentTurn(
+                input = extractionInput,
+                systemPrompt = VISUAL_SYSTEM_PROMPT,
+                toolsJson = AgentTools.buildExtractionToolsJson(
+                    AgentTools.musicResolveSchema(),
+                    "resolve_music_query",
+                    "Extracts the artist, album, track titles and barcode from the visual description."
+                )
+            )
+            when (turn) {
+                is IntelligenceResult.Success -> {
+                    val arguments = turn.value.actions.firstOrNull()?.argumentsJson
+                    val query = parseVisualQuery(arguments)
+                    if (query.isNullOrBlank()) {
+                        _visualMatchState.value = VisualMatchState.Failed(
+                            app.getString(R.string.visual_no_match)
+                        )
+                    } else {
+                        _visualMatchState.value = VisualMatchState.Ready(query, description)
+                        setUnifiedQuery(query)
+                    }
+                }
+                is IntelligenceResult.Failure -> {
+                    _visualMatchState.value = VisualMatchState.Failed(
+                        app.getString(R.string.error_service)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun parseVisualQuery(argumentsJson: String?): String? {
+        val raw = argumentsJson ?: return null
+        return runCatching {
+            val json = org.json.JSONObject(raw)
+            val artist = json.optString("artist")
+            val album = json.optString("album")
+            val tracks = mutableListOf<String>()
+            val trackArray = json.optJSONArray("tracks")
+            if (trackArray != null) {
+                for (i in 0 until trackArray.length()) {
+                    val track = trackArray.optString(i)
+                    if (track.isNotBlank()) tracks.add(track)
+                }
+            }
+            listOfNotNull(
+                artist.takeIf { it.isNotBlank() },
+                album.takeIf { it.isNotBlank() },
+                tracks.firstOrNull { it.isNotBlank() }
+            ).joinToString(" ").trim().takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     fun searchITunes(query: String) {

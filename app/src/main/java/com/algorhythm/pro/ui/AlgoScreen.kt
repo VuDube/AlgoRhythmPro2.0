@@ -63,6 +63,8 @@ import com.algorhythm.pro.ui.screens.LibraryScreen
 import com.algorhythm.pro.ui.screens.ListenScreen
 import com.algorhythm.pro.ui.screens.NowPlayingScreen
 import com.algorhythm.pro.ui.screens.ProfileScreen
+import com.algorhythm.pro.ui.screens.SearchScreen
+import com.algorhythm.pro.ui.screens.VisualScanScreen
 import com.algorhythm.pro.ui.theme.RhythmRed
 
 object Routes {
@@ -71,6 +73,8 @@ object Routes {
     const val DISCOVER = "discover"
     const val PROFILE = "profile"
     const val NOW_PLAYING = "now_playing"
+    const val SEARCH = "search"
+    const val VISUAL_SCAN = "visual_scan"
 }
 
 private data class TopDestination(
@@ -131,7 +135,13 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
             modifier = Modifier.padding(padding)
         ) {
             composable(Routes.LISTEN) {
-                ListenScreen(viewModel = viewModel, autoStart = autoStart)
+                ListenScreen(
+                    viewModel = viewModel,
+                    autoStart = autoStart,
+                    onOpenSearch = {
+                        navController.navigate(Routes.SEARCH) { launchSingleTop = true }
+                    }
+                )
             }
             composable(Routes.LIBRARY) {
                 LibraryScreen(viewModel = viewModel)
@@ -144,6 +154,23 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
             }
             composable(Routes.NOW_PLAYING) {
                 NowPlayingScreen(viewModel = viewModel)
+            }
+            composable(Routes.SEARCH) {
+                SearchScreen(
+                    viewModel = viewModel,
+                    onOpenCamera = {
+                        navController.navigate(Routes.VISUAL_SCAN) { launchSingleTop = true }
+                    }
+                )
+            }
+            composable(Routes.VISUAL_SCAN) {
+                VisualScanScreen(
+                    viewModel = viewModel,
+                    onClose = {
+                        viewModel.clearVisualMatch()
+                        navController.popBackStack()
+                    }
+                )
             }
         }
     }

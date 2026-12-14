@@ -32,6 +32,9 @@ class LiveRecognitionEngine(
 
     private var lastRequestAt = 0L
 
+    fun policySnapshot(): LiveLookupPolicy =
+        remoteConfig?.currentPolicy() ?: LiveLookupPolicy.DEFAULT
+
     suspend fun recognize(onAmplitude: (Float) -> Unit = {}): LiveResult {
         val policy = remoteConfig?.currentPolicy() ?: LiveLookupPolicy.DEFAULT
         if (!policy.enabled) {
