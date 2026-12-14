@@ -14,19 +14,19 @@ import sys
 import urllib.request
 from pathlib import Path
 
-HF_BASE = "https://huggingface.co/Cactus-Compute/cactus/resolve/main/models"
+HF_BASE = "https://huggingface.co/Cactus-Compute"
 
 BUNDLES = {
     "assistant.cact": (
-        f"{HF_BASE}/needle3.cact?download=true",
+        f"{HF_BASE}/needle3/resolve/main/needle3.cact?download=true",
         "c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
     ),
     "listener.cact": (
-        f"{HF_BASE}/whistle.cact?download=true",
+        f"{HF_BASE}/whistle/resolve/main/whistle.cact?download=true",
         "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb",
     ),
     "vision.cact": (
-        f"{HF_BASE}/mirage.cact?download=true",
+        f"{HF_BASE}/mirage/resolve/main/mirage.cact?download=true",
         "4249a0f7515272ff76b9414bec17d7e7daf84b15b66c7fb4f17fce1e66f9f237",
     ),
 }
