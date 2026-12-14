@@ -39,6 +39,11 @@ jobs:
     - name: Accept Android SDK Licenses
       run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
+    - name: Fetch On-Device Intelligence Bundles
+      run: |
+        python3 tools/fetch-models.py
+        ls -la app/src/main/assets/models/
+
     - name: Cache NDK
       uses: actions/cache@v4
       with:

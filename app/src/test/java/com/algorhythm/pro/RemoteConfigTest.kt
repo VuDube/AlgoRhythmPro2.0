@@ -44,4 +44,27 @@ class RemoteConfigTest {
 
         assertTrue(policy.enabled)
     }
+
+    @Test
+    fun `parses intelligence kill switch flags`() {
+        val policy = RemoteConfig.parsePolicy(
+            """
+            {
+              "liveLookupEnabled": true,
+              "voiceEnabled": false,
+              "visualEnabled": false
+            }
+            """.trimIndent()
+        )
+        assertTrue(policy.enabled)
+        assertFalse(policy.voiceEnabled)
+        assertFalse(policy.visualEnabled)
+    }
+
+    @Test
+    fun `intelligence flags default on when missing`() {
+        val policy = RemoteConfig.parsePolicy("{}")
+        assertTrue(policy.voiceEnabled)
+        assertTrue(policy.visualEnabled)
+    }
 }

@@ -52,3 +52,20 @@ target_link_libraries(
     audiofp
     ${log-lib}
 )
+
+# ------------------------------------------------------------------
+# On-device intelligence runtime: official Cactus 4.2.2 prebuilt static
+# libraries (Apache-2.0), vendored per ABI at a pinned upstream
+# revision. ARM ABIs link the real engine; all other ABIs get a
+# binary-compatible stub so Kotlin can always load the library.
+# ------------------------------------------------------------------
+set(CACTUS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/cactus)
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "armeabi-v7a")
+    add_library(cactuskit SHARED cactuskit_jni.cpp)
+    target_include_directories(cactuskit PRIVATE ${CACTUS_ROOT})
+    target_link_libraries(cactuskit ${CACTUS_ROOT}/${ANDROID_ABI}/libcactus.a ${log-lib})
+    target_link_options(cactuskit PRIVATE -Wl,-z,max-page-size=16384)
+else()
+    add_library(cactuskit SHARED cactuskit_jni.cpp)
+    target_link_libraries(cactuskit ${log-lib})
+endif()

@@ -8,7 +8,9 @@ import java.util.concurrent.TimeUnit
 
 data class LiveLookupPolicy(
     val enabled: Boolean,
-    val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS
+    val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
+    val voiceEnabled: Boolean = true,
+    val visualEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_MIN_INTERVAL_MS = 1000L
@@ -64,6 +66,8 @@ class RemoteConfig(
                         val editor = prefs.edit()
                             .putBoolean(KEY_ENABLED, policy.enabled)
                             .putLong(KEY_MIN_INTERVAL_MS, policy.minIntervalMs)
+                            .putBoolean(KEY_VOICE_ENABLED, policy.voiceEnabled)
+                            .putBoolean(KEY_VISUAL_ENABLED, policy.visualEnabled)
                             .putLong(KEY_FETCHED_AT, clock())
                         response.header("ETag")?.let { editor.putString(KEY_ETAG, it) }
                         editor.apply()
@@ -81,7 +85,9 @@ class RemoteConfig(
         minIntervalMs = prefs.getLong(
             KEY_MIN_INTERVAL_MS,
             LiveLookupPolicy.DEFAULT_MIN_INTERVAL_MS
-        ).coerceAtLeast(0L)
+        ).coerceAtLeast(0L),
+        voiceEnabled = prefs.getBoolean(KEY_VOICE_ENABLED, true),
+        visualEnabled = prefs.getBoolean(KEY_VISUAL_ENABLED, true)
     )
 
     private fun touchFetchedAt() {
@@ -94,6 +100,8 @@ class RemoteConfig(
         private const val PREFS_NAME = "algorhythm_remote_config"
         private const val KEY_ENABLED = "live_lookup_enabled"
         private const val KEY_MIN_INTERVAL_MS = "live_lookup_min_interval_ms"
+        private const val KEY_VOICE_ENABLED = "voice_enabled"
+        private const val KEY_VISUAL_ENABLED = "visual_enabled"
         private const val KEY_FETCHED_AT = "fetched_at"
         private const val KEY_ETAG = "etag"
         private const val CACHE_TTL_MS = 6L * 60 * 60 * 1000
@@ -106,10 +114,16 @@ class RemoteConfig(
                 .find(payload)?.groupValues?.get(1)
             val intervalMatch = Regex("\"liveLookupMinIntervalMs\"\\s*:\\s*(\\d+)")
                 .find(payload)?.groupValues?.get(1)
+            val voiceMatch = Regex("\"voiceEnabled\"\\s*:\\s*(true|false)")
+                .find(payload)?.groupValues?.get(1)
+            val visualMatch = Regex("\"visualEnabled\"\\s*:\\s*(true|false)")
+                .find(payload)?.groupValues?.get(1)
             return LiveLookupPolicy(
                 enabled = enabledMatch?.toBoolean() ?: LiveLookupPolicy.DEFAULT.enabled,
                 minIntervalMs = intervalMatch?.toLongOrNull()
-                    ?: LiveLookupPolicy.DEFAULT_MIN_INTERVAL_MS
+                    ?: LiveLookupPolicy.DEFAULT_MIN_INTERVAL_MS,
+                voiceEnabled = voiceMatch?.toBoolean() ?: true,
+                visualEnabled = visualMatch?.toBoolean() ?: true
             )
         }
     }
