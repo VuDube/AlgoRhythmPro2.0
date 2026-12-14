@@ -1,4 +1,7 @@
 {
   "liveLookupEnabled": true,
-  "liveLookupMinIntervalMs": 1000
+  "liveLookupMinIntervalMs": 1000,
+  "voiceEnabled": true,
+  "visualEnabled": true,
+  "ambientEnabled": true
 }

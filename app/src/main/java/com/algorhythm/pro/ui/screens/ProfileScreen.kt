@@ -25,6 +25,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,10 +51,15 @@ import java.util.Date
 @Composable
 fun ProfileScreen(viewModel: AlgoViewModel) {
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+
     val config by viewModel.configSnapshot.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val autoListen by viewModel.autoListenEnabled.collectAsStateWithLifecycle()
+    val exportMessageRes by viewModel.exportMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showClearDialog by remember { mutableStateOf(false) }
+    var showBackupKeyDialog by remember { mutableStateOf(false) }
+    var showRestoreKeyDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -106,9 +113,7 @@ fun ProfileScreen(viewModel: AlgoViewModel) {
                 label = stringResource(R.string.connection_backup),
                 configured = config.telegramConfigured
             )
-            ConnectionFields(onSave = { gemini, acoustid, botToken, chatId ->
-                viewModel.saveCredentials(gemini, acoustid, botToken, chatId)
-            })
+            ConnectBackupSection(viewModel = viewModel, bound = config.telegramConfigured)
         }
 
         SectionCard(title = stringResource(R.string.security_title)) {
@@ -127,6 +132,49 @@ fun ProfileScreen(viewModel: AlgoViewModel) {
                 Switch(
                     checked = config.vaultLockEnabled,
                     onCheckedChange = { viewModel.setVaultLock(it) }
+                )
+            }
+        }
+
+        SectionCard(title = stringResource(R.string.auto_listen_title)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.auto_listen_toggle_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.auto_listen_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = autoListen,
+                    onCheckedChange = { viewModel.setAutoListen(it) }
+                )
+            }
+            val exportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/jsonl")
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportListeningData(uri)
+                }
+            }
+            TextButton(onClick = {
+                exportLauncher.launch("algorhythm-listening-data.jsonl")
+            }) {
+                Text(stringResource(R.string.export_action))
+            }
+            exportMessageRes?.let { resId ->
+                Text(
+                    text = stringResource(resId),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (resId == R.string.export_error) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    }
                 )
             }
         }
@@ -166,10 +214,10 @@ fun ProfileScreen(viewModel: AlgoViewModel) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { viewModel.backupNow() }) {
+                Button(onClick = { showBackupKeyDialog = true }) {
                     Text(stringResource(R.string.backup_action))
                 }
-                OutlinedButton(onClick = { viewModel.restoreBackup() }) {
+                OutlinedButton(onClick = { showRestoreKeyDialog = true }) {
                     Text(stringResource(R.string.restore_action))
                 }
             }
@@ -201,6 +249,28 @@ fun ProfileScreen(viewModel: AlgoViewModel) {
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    if (showBackupKeyDialog) {
+        BackupKeyDialog(
+            title = stringResource(R.string.backup_key_dialog_title),
+            hint = stringResource(R.string.backup_key_dialog_hint),
+            confirmLabel = stringResource(R.string.backup_action)
+        ) { passphrase, rememberKey ->
+            showBackupKeyDialog = false
+            viewModel.backupNow(passphrase?.toCharArray(), rememberKey)
+        }
+    }
+
+    if (showRestoreKeyDialog) {
+        BackupKeyDialog(
+            title = stringResource(R.string.backup_key_dialog_title),
+            hint = stringResource(R.string.backup_key_restore_hint),
+            confirmLabel = stringResource(R.string.restore_action)
+        ) { passphrase, _ ->
+            showRestoreKeyDialog = false
+            viewModel.restoreBackup(passphrase?.toCharArray())
+        }
     }
 
     if (showClearDialog) {
@@ -272,53 +342,99 @@ private fun ConnectionStatus(label: String, configured: Boolean) {
 }
 
 @Composable
-private fun ConnectionFields(onSave: (String, String, String, String) -> Unit) {
-    var recognitionKey by remember { mutableStateOf("") }
-    var insightsKey by remember { mutableStateOf("") }
-    var backupAddress by remember { mutableStateOf("") }
-    var backupKey by remember { mutableStateOf("") }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = recognitionKey,
-            onValueChange = { recognitionKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.connection_recognition)) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true
+private fun ConnectBackupSection(viewModel: AlgoViewModel, bound: Boolean) {
+    val bindingState by viewModel.bindingState.collectAsStateWithLifecycle()
+    when (bindingState) {
+        is com.algorhythm.pro.ui.BindingState.Working -> {
+            val code = (bindingState as com.algorhythm.pro.ui.BindingState.Working).code
+            Text(
+                text = stringResource(R.string.binding_code_hint, code),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = stringResource(R.string.binding_waiting),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = { viewModel.resetBinding() }) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+        com.algorhythm.pro.ui.BindingState.Connected -> Text(
+            text = stringResource(R.string.binding_connected),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.secondary
         )
-        OutlinedTextField(
-            value = insightsKey,
-            onValueChange = { insightsKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.connection_insights)) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true
-        )
-        OutlinedTextField(
-            value = backupAddress,
-            onValueChange = { backupAddress = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.connection_backup_address)) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true
-        )
-        OutlinedTextField(
-            value = backupKey,
-            onValueChange = { backupKey = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.connection_backup_key)) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true
-        )
-        Button(onClick = {
-            onSave(insightsKey, recognitionKey, backupKey, backupAddress)
-            recognitionKey = ""
-            insightsKey = ""
-            backupAddress = ""
-            backupKey = ""
-        }) {
-            Text(stringResource(R.string.connection_save_action))
+        com.algorhythm.pro.ui.BindingState.Failed -> {
+            Text(
+                text = stringResource(R.string.binding_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            TextButton(onClick = { viewModel.resetBinding() }) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+        com.algorhythm.pro.ui.BindingState.Idle -> {
+            if (!bound) {
+                Button(onClick = { viewModel.startChatBinding() }) {
+                    Text(stringResource(R.string.binding_connect_action))
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun BackupKeyDialog(
+    title: String,
+    hint: String,
+    confirmLabel: String,
+    onConfirm: (String?, Boolean) -> Unit
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var rememberKey by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { onConfirm(null, false) },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Switch(checked = rememberKey, onCheckedChange = { rememberKey = it })
+                    Spacer(modifier = Modifier.padding(start = 8.dp))
+                    Text(
+                        text = stringResource(R.string.backup_key_remember),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(passphrase.takeIf { it.isNotBlank() }, rememberKey) },
+                enabled = passphrase.isNotBlank()
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onConfirm(null, false) }) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }

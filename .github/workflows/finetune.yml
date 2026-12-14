@@ -1,0 +1,69 @@
+name: Fine Tune Assistant
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_path:
+        description: "Training dataset (JSONL) path in the repo"
+        required: false
+        default: "finetune/dataset.jsonl"
+      epochs:
+        description: "Training epochs"
+        required: false
+        default: "10"
+
+permissions:
+  contents: write
+
+jobs:
+  finetune:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install training toolkit
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install cactus
+
+      - name: Fetch base assistant bundle
+        run: python3 tools/fetch-models.py --only assistant.cact
+
+      - name: Baseline acceptance gate
+        run: python3 tools/run_acceptance.py --suite finetune/acceptance/acceptance.jsonl --model app/src/main/assets/models/assistant.cact
+
+      - name: Train LoRA adapter
+        run: |
+          if [ ! -f "${{ github.event.inputs.dataset_path }}" ]; then
+            echo "Dataset not found: ${{ github.event.inputs.dataset_path }}" >&2
+            echo "Export it from the app (listening data) and commit it to this path first." >&2
+            exit 1
+          fi
+          cactus finetune "${{ github.event.inputs.dataset_path }}" \
+            --epochs "${{ github.event.inputs.epochs }}" \
+            --out adapter.safetensors
+
+      - name: Merge adapter into assistant bundle
+        run: |
+          mkdir -p dist
+          cactus convert app/src/main/assets/models/assistant.cact dist/assistant-tuned.cact \
+            --lora adapter.safetensors
+
+      - name: Post-train acceptance gate
+        run: python3 tools/run_acceptance.py --suite finetune/acceptance/acceptance.jsonl --model dist/assistant-tuned.cact
+
+      - name: Publish tuned bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="finetune-$(date -u +%Y%m%d)-${{ github.run_number }}"
+          gh release create "$TAG" \
+            dist/assistant-tuned.cact adapter.safetensors \
+            --title "Tuned assistant bundle ($TAG)" \
+            --notes "LoRA adapter and merged bundle trained on ${{ github.event.inputs.dataset_path }} for ${{ github.event.inputs.epochs }} epochs. Accepted against the frozen suite."

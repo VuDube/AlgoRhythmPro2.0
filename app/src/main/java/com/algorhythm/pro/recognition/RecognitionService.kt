@@ -82,6 +82,28 @@ class RecognitionService : Service() {
                 )
             }
 
+            is LiveResult.LocalMatch -> {
+                val narrative = com.algorhythm.pro.data.synthesizeRhythmFlow(
+                    "",
+                    getString(R.string.local_match_source),
+                    result.match.title,
+                    result.match.artist
+                )
+                val discovery = UserDiscovery(
+                    trackId = result.match.trackId,
+                    title = result.match.title,
+                    artist = result.match.artist,
+                    confidence = result.match.score,
+                    narrativeFlow = narrative,
+                    identifiedAt = System.currentTimeMillis()
+                )
+                discoveryRepository.insert(discovery)
+                notifyResult(
+                    getString(R.string.notif_found_song, result.match.title, result.match.artist),
+                    discovery
+                )
+            }
+
             LiveResult.NoMatch ->
                 notifyResult(getString(R.string.notif_no_match_found), null)
 

@@ -42,7 +42,14 @@ data class TelegramUpdate(
 @JsonClass(generateAdapter = true)
 data class TelegramMessage(
     @Json(name = "message_id") val messageId: Long = 0,
-    val document: TelegramDocument? = null
+    val document: TelegramDocument? = null,
+    val text: String? = null,
+    val chat: TelegramChat? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TelegramChat(
+    val id: Long = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -80,7 +87,7 @@ object TelegramSyncEngine {
 
     private val moshi = Moshi.Builder().build()
 
-    suspend fun backup(context: Context): SyncState = withContext(Dispatchers.IO) {
+    suspend fun backup(context: Context, passphrase: CharArray?): SyncState = withContext(Dispatchers.IO) {
         val botToken = ConfigVault.getTelegramBotToken()
         val chatId = ConfigVault.getTelegramChatId()
         if (botToken.isBlank() || chatId.isBlank()) {
@@ -88,8 +95,15 @@ object TelegramSyncEngine {
         }
 
         try {
-            val zip = zipDatabase(context)
+            var zip = zipDatabase(context)
                 ?: return@withContext SyncState.Failed("Nothing to back up yet. Identify a song first.")
+
+            if (passphrase != null && passphrase.isNotEmpty()) {
+                val sealed = BackupCrypto.seal(zip.readBytes(), passphrase)
+                zip.delete()
+                zip = File(context.cacheDir, BACKUP_FILE_NAME)
+                zip.writeBytes(sealed)
+            }
 
             val requestBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -121,7 +135,7 @@ object TelegramSyncEngine {
         }
     }
 
-    suspend fun restoreLatestBackup(context: Context): SyncState = withContext(Dispatchers.IO) {
+    suspend fun restoreLatestBackup(context: Context, passphrase: CharArray?): SyncState = withContext(Dispatchers.IO) {
         val botToken = ConfigVault.getTelegramBotToken()
         val chatId = ConfigVault.getTelegramChatId()
         if (botToken.isBlank() || chatId.isBlank()) {
@@ -152,6 +166,24 @@ object TelegramSyncEngine {
                 response.body?.byteStream()?.use { input ->
                     FileOutputStream(zipFile).use { output -> input.copyTo(output) }
                 }
+            }
+
+            val sealedBytes = zipFile.readBytes()
+            if (BackupCrypto.isSealed(sealedBytes)) {
+                if (passphrase == null || passphrase.isEmpty()) {
+                    zipFile.delete()
+                    return@withContext SyncState.Failed(
+                        "This backup is protected. Enter your backup key to restore it."
+                    )
+                }
+                val plain = BackupCrypto.open(sealedBytes, passphrase)
+                if (plain == null) {
+                    zipFile.delete()
+                    return@withContext SyncState.Failed(
+                        "That key didn't unlock the backup. Check it and try again."
+                    )
+                }
+                zipFile.writeBytes(plain)
             }
 
             val dbFileName = AlgoApplication.instance.databaseFileName(
@@ -237,6 +269,53 @@ object TelegramSyncEngine {
         extracted.delete()
         zipFile.delete()
         AlgoApplication.instance.switchDatabaseForProfile(AlgoApplication.instance.activeProfileId)
+    }
+
+
+    suspend fun bindChat(context: Context, code: String): SyncState = withContext(Dispatchers.IO) {
+        val botToken = ConfigVault.getTelegramBotToken()
+        if (botToken.isBlank()) {
+            return@withContext SyncState.Failed("Backup connection is not configured yet.")
+        }
+        try {
+            val request = Request.Builder()
+                .url("${API_BASE}$botToken/getUpdates?offset=-1&limit=20&timeout=0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext SyncState.Failed("Could not reach the backup service.")
+                }
+                val body = response.body?.string()
+                val updates = body?.let {
+                    moshi.adapter(TelegramUpdatesResponse::class.java).fromJson(it)
+                }
+                val expected = "/start $code"
+                val match = updates?.result?.firstOrNull { update ->
+                    update.message?.text?.trim()?.equals(expected, ignoreCase = false) == true
+                }
+                if (match == null) {
+                    return@withContext SyncState.Failed(
+                        "No message found yet. Send the code to your backup chat first."
+                    )
+                }
+                val chatId = match.message?.chat?.id ?: return@withContext SyncState.Failed(
+                    "Could not read the backup chat."
+                )
+                ConfigVault.saveTelegramChatId(chatId.toString())
+                SyncState.Success("Backup chat connected.")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Chat binding failed: ${e.message}")
+            SyncState.Failed("Connection failed: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    fun generateBindingCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = java.security.SecureRandom()
+        return buildString {
+            repeat(6) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
     }
 
     private fun markLastBackupTime(context: Context) {

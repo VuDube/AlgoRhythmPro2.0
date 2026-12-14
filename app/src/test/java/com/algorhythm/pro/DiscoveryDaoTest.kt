@@ -55,6 +55,24 @@ class DiscoveryDaoTest {
     }
 
     @Test
+    fun `favorite toggle and filter work`() = runTest {
+        val dao = database.discoveryDao()
+        dao.insertDiscovery(discovery("f1", "Kept", "A"))
+        dao.insertDiscovery(discovery("f2", "Dropped", "B"))
+
+        val first = dao.observeAll().first().first { it.trackId == "f1" }
+        dao.setFavorite(first.id, true)
+
+        val favorites = dao.observeFavorites().first()
+        assertEquals(1, favorites.size)
+        assertEquals("f1", favorites.first().trackId)
+        assertTrue(favorites.first().favorite)
+
+        dao.setFavorite(first.id, false)
+        assertTrue(dao.observeFavorites().first().isEmpty())
+    }
+
+    @Test
     fun `search matches title artist and genre`() = runTest {
         val dao = database.discoveryDao()
         dao.insertDiscovery(discovery("t1", "Nightcall", "Kavinsky", genre = "Synthwave"))

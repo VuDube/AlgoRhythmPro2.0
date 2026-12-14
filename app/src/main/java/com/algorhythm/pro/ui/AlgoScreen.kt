@@ -1,6 +1,7 @@
 package com.algorhythm.pro.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -52,11 +56,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import coil.compose.AsyncImage
 import com.algorhythm.pro.R
+import com.algorhythm.pro.player.PlaybackSnapshot
 import com.algorhythm.pro.model.UserDiscovery
 import com.algorhythm.pro.ui.screens.DiscoverScreen
 import com.algorhythm.pro.ui.screens.LibraryScreen
 import com.algorhythm.pro.ui.screens.ListenScreen
+import com.algorhythm.pro.ui.screens.NowPlayingScreen
 import com.algorhythm.pro.ui.screens.ProfileScreen
+import com.algorhythm.pro.ui.screens.SearchScreen
+import com.algorhythm.pro.ui.screens.VisualScanScreen
 import com.algorhythm.pro.ui.theme.RhythmRed
 
 object Routes {
@@ -64,6 +72,9 @@ object Routes {
     const val LIBRARY = "library"
     const val DISCOVER = "discover"
     const val PROFILE = "profile"
+    const val NOW_PLAYING = "now_playing"
+    const val SEARCH = "search"
+    const val VISUAL_SCAN = "visual_scan"
 }
 
 private data class TopDestination(
@@ -86,10 +97,20 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val listenPhase by viewModel.listenPhase.collectAsStateWithLifecycle()
+    val playback by viewModel.playback.collectAsStateWithLifecycle()
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            Column {
+                if (playback.hasQueue && currentRoute != Routes.NOW_PLAYING) {
+                    NowPlayingBar(
+                        playback = playback,
+                        onClick = { navController.navigate(Routes.NOW_PLAYING) { launchSingleTop = true } },
+                        onToggle = { viewModel.togglePlayback() },
+                        onNext = { viewModel.nextTrack() }
+                    )
+                }
+                NavigationBar {
                 topDestinations.forEach { destination ->
                     NavigationBarItem(
                         selected = currentRoute == destination.route,
@@ -104,6 +125,7 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
                         label = { Text(stringResource(destination.labelRes)) }
                     )
                 }
+                }
             }
         }
     ) { padding ->
@@ -113,7 +135,13 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
             modifier = Modifier.padding(padding)
         ) {
             composable(Routes.LISTEN) {
-                ListenScreen(viewModel = viewModel, autoStart = autoStart)
+                ListenScreen(
+                    viewModel = viewModel,
+                    autoStart = autoStart,
+                    onOpenSearch = {
+                        navController.navigate(Routes.SEARCH) { launchSingleTop = true }
+                    }
+                )
             }
             composable(Routes.LIBRARY) {
                 LibraryScreen(viewModel = viewModel)
@@ -123,6 +151,26 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
             }
             composable(Routes.PROFILE) {
                 ProfileScreen(viewModel = viewModel)
+            }
+            composable(Routes.NOW_PLAYING) {
+                NowPlayingScreen(viewModel = viewModel)
+            }
+            composable(Routes.SEARCH) {
+                SearchScreen(
+                    viewModel = viewModel,
+                    onOpenCamera = {
+                        navController.navigate(Routes.VISUAL_SCAN) { launchSingleTop = true }
+                    }
+                )
+            }
+            composable(Routes.VISUAL_SCAN) {
+                VisualScanScreen(
+                    viewModel = viewModel,
+                    onClose = {
+                        viewModel.clearVisualMatch()
+                        navController.popBackStack()
+                    }
+                )
             }
         }
     }
@@ -140,6 +188,66 @@ fun AlgoApp(viewModel: AlgoViewModel, autoStart: Boolean) {
                     viewModel.dismissMatch()
                     navController.navigate(Routes.DISCOVER) { launchSingleTop = true }
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingBar(
+    playback: PlaybackSnapshot,
+    onClick: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DiscoveryArtwork(
+                artworkUrl = playback.artworkUrl,
+                title = playback.title.orEmpty(),
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playback.title.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = playback.artist.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(onClick = onToggle) {
+            Icon(
+                imageVector = if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = stringResource(
+                    if (playback.isPlaying) R.string.action_pause else R.string.action_play
+                )
+            )
+        }
+        IconButton(onClick = onNext) {
+            Icon(
+                imageVector = Icons.Filled.SkipNext,
+                contentDescription = stringResource(R.string.action_next)
             )
         }
     }

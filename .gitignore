@@ -23,3 +23,6 @@ debug.keystore
 debug.keystore*
 schemas/
 !app/schemas/
+
+# On-device intelligence bundles (fetched at build time, never committed)
+app/src/main/assets/models/

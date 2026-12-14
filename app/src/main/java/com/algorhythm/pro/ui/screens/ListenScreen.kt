@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,7 +70,7 @@ import android.content.Context
 import kotlin.math.sin
 
 @Composable
-fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
+fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean, onOpenSearch: () -> Unit = {}) {
     val context = LocalContext.current
     val phase by viewModel.listenPhase.collectAsStateWithLifecycle()
     val amplitude by viewModel.amplitude.collectAsStateWithLifecycle()
@@ -131,6 +132,19 @@ fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
 
     val isListening = phase is ListenPhase.Listening
 
+    Box(modifier = Modifier.fillMaxSize()) {
+        IconButton(
+            onClick = onOpenSearch,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 16.dp, end = 16.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = stringResource(R.string.action_search)
+            )
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()

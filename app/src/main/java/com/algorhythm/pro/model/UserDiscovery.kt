@@ -18,5 +18,6 @@ data class UserDiscovery(
     val mbid: String? = null,
     val acoustid: String? = null,
     val identifiedAt: Long = 0L,
+    val favorite: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
 )
