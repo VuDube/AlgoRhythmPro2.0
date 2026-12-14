@@ -112,10 +112,13 @@ class AutoListenService : Service() {
     private fun batteryHealthy(): Boolean {
         val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val status = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-        return charging || level >= MIN_BATTERY_PERCENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val status = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            return charging || level >= MIN_BATTERY_PERCENT
+        }
+        return level >= MIN_BATTERY_PERCENT
     }
 
     private fun notifyResult(text: String, discovery: UserDiscovery) {
