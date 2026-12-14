@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -115,6 +116,17 @@ fun LibraryScreen(viewModel: AlgoViewModel) {
             LibraryMatchState.Idle -> Unit
         }
         DownloadBanner(downloadStatus)
+        if (results.isNotEmpty()) {
+            TextButton(onClick = { viewModel.playFromLibrary(0) }) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(stringResource(R.string.action_play_queue))
+            }
+        }
         if (results.isEmpty()) {
             EmptyLibrary(hasQuery = query.isNotBlank())
         } else {
@@ -126,6 +138,7 @@ fun LibraryScreen(viewModel: AlgoViewModel) {
                         onPlay = { viewModel.playPreview(discovery) },
                         onPause = { viewModel.pausePreview() },
                         onDownload = { viewModel.downloadTrack(discovery) },
+                        onAddToQueue = { viewModel.addToQueue(discovery) },
                         onDelete = { viewModel.deleteDiscovery(discovery.id) }
                     )
                 }
@@ -192,6 +205,7 @@ private fun LibraryCard(
     onPlay: () -> Unit,
     onPause: () -> Unit,
     onDownload: () -> Unit,
+    onAddToQueue: () -> Unit,
     onDelete: () -> Unit
 ) {
     Card(
@@ -236,6 +250,12 @@ private fun LibraryCard(
                         contentDescription = stringResource(
                             if (isPlaying) R.string.action_pause else R.string.action_play
                         )
+                    )
+                }
+                IconButton(onClick = onAddToQueue) {
+                    Icon(
+                        imageVector = Icons.Filled.PlaylistAdd,
+                        contentDescription = stringResource(R.string.action_add_to_queue)
                     )
                 }
                 IconButton(onClick = onDownload) {

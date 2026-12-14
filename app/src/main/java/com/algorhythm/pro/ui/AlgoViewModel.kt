@@ -25,7 +25,9 @@ import com.algorhythm.pro.network.ITunesDefaultClient
 import com.algorhythm.pro.network.ITunesTrack
 import com.algorhythm.pro.network.LrcLibClient
 import com.algorhythm.pro.network.ShazamMatchResult
+import com.algorhythm.pro.identification.ArtworkResolver
 import com.algorhythm.pro.player.PlayerConnection
+import com.algorhythm.pro.player.PlaybackSnapshot
 import com.algorhythm.pro.recognition.LiveRecognitionEngine
 import com.algorhythm.pro.recognition.LiveResult
 import com.algorhythm.pro.telegram.BackupWorker
@@ -160,6 +162,8 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     private var libraryMatchJob: Job? = null
 
     private var listeningJob: Job? = null
+
+    val playback: StateFlow<PlaybackSnapshot> = playerConnection.playback
 
     private companion object {
         const val BACKUP_WORK_NAME = "telegram_backup"
@@ -358,6 +362,144 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         val url = discovery.streamUrl ?: return
         playerConnection.playUrl(url, discovery.title, discovery.artist, discovery.artworkUrl)
         _nowPlayingId.value = discovery.trackId
+        persistQueue()
+    }
+
+    fun playFromLibrary(startIndex: Int) {
+        val playable = library.value.filter { it.streamUrl != null }
+        if (playable.isEmpty()) return
+        val clampedIndex = startIndex.coerceIn(0, playable.size - 1)
+        playerConnection.setQueue(
+            playable.map { item ->
+                PlayerConnection.QueuedItem(
+                    mediaId = item.trackId,
+                    title = item.title,
+                    artist = item.artist,
+                    sourceUri = item.streamUrl ?: return@map null,
+                    artworkUrl = item.artworkUrl
+                )
+            }.filterNotNull(),
+            clampedIndex
+        )
+        playable.getOrNull(clampedIndex)?.let { _nowPlayingId.value = it.trackId }
+        persistQueue()
+    }
+
+    fun addToQueue(discovery: UserDiscovery) {
+        val url = discovery.streamUrl ?: return
+        playerConnection.addToQueue(url, discovery.title, discovery.artist, discovery.artworkUrl)
+        persistQueue()
+    }
+
+    fun removeFromQueue(index: Int) {
+        playerConnection.removeAt(index)
+        persistQueue()
+    }
+
+    fun moveInQueue(from: Int, to: Int) {
+        playerConnection.moveItem(from, to)
+        persistQueue()
+    }
+
+    fun playQueueIndex(index: Int) {
+        playerConnection.playAt(index)
+    }
+
+    fun togglePlayback() {
+        if (playerConnection.isPlaying) playerConnection.pause() else playerConnection.resume()
+    }
+
+    fun nextTrack() {
+        playerConnection.next()
+    }
+
+    fun previousTrack() {
+        playerConnection.previous()
+    }
+
+    fun seekTo(positionMs: Long) {
+        playerConnection.seekTo(positionMs)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        playerConnection.seekBy(deltaMs)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        playerConnection.setSpeed(speed)
+    }
+
+    fun toggleShuffle() {
+        playerConnection.setShuffle(!playerConnection.playback.value.shuffleEnabled)
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (playerConnection.playback.value.repeatMode) {
+            PlaybackSnapshot.REPEAT_OFF -> PlaybackSnapshot.REPEAT_ALL
+            PlaybackSnapshot.REPEAT_ALL -> PlaybackSnapshot.REPEAT_ONE
+            else -> PlaybackSnapshot.REPEAT_OFF
+        }
+        playerConnection.setRepeatMode(next)
+    }
+
+    fun stopPlayback() {
+        playerConnection.stop()
+        _nowPlayingId.value = null
+        viewModelScope.launch { currentPlaybackDao().clearQueue() }
+    }
+
+    private fun currentPlaybackDao() = AlgoApplication.instance.database.playbackDao()
+
+    private fun persistQueue() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = currentPlaybackDao()
+            dao.clearQueue()
+            val snapshot = playerConnection.playback.value
+            val items = playerQueueItems()
+            if (items.isNotEmpty()) {
+                dao.insertAll(items.mapIndexed { index, item ->
+                    com.algorhythm.pro.model.QueuedTrack(
+                        position = index,
+                        mediaId = item.mediaId,
+                        title = item.title,
+                        artist = item.artist,
+                        sourceUri = item.sourceUri,
+                        artworkUrl = item.artworkUrl
+                    )
+                })
+            }
+        }
+    }
+
+    private fun playerQueueItems(): List<PlayerConnection.QueuedItem> {
+        val controllerItems = playerConnection.queuedItems()
+        if (controllerItems.isNotEmpty()) return controllerItems
+        return library.value.filter { it.streamUrl != null }.map {
+            PlayerConnection.QueuedItem(
+                mediaId = it.trackId,
+                title = it.title,
+                artist = it.artist,
+                sourceUri = it.streamUrl.orEmpty(),
+                artworkUrl = it.artworkUrl
+            )
+        }
+    }
+
+    private fun restoreQueue() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = currentPlaybackDao().getQueue()
+            if (saved.isEmpty()) return@launch
+            val items = saved.map {
+                PlayerConnection.QueuedItem(
+                    mediaId = it.mediaId,
+                    title = it.title,
+                    artist = it.artist,
+                    sourceUri = it.sourceUri,
+                    artworkUrl = it.artworkUrl
+                )
+            }
+            playerConnection.restoreQueue(items)
+        }
     }
 
     fun pausePreview() {
@@ -470,6 +612,7 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         schedulePeriodicBackup(ConfigVault.isTelegramConfigured())
+        restoreQueue()
     }
 
     override fun onCleared() {
