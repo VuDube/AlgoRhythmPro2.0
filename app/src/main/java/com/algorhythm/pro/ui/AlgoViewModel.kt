@@ -64,6 +64,13 @@ sealed interface LyricsState {
     data object Unavailable : LyricsState
 }
 
+sealed interface BindingState {
+    data object Idle : BindingState
+    data class Working(val code: String) : BindingState
+    data object Connected : BindingState
+    data object Failed : BindingState
+}
+
 sealed interface VoiceSearchState {
     data object Idle : VoiceSearchState
     data object Listening : VoiceSearchState
@@ -166,6 +173,9 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    private val _bindingState = MutableStateFlow<BindingState>(BindingState.Idle)
+    val bindingState: StateFlow<BindingState> = _bindingState.asStateFlow()
+
     private val _configSnapshot = MutableStateFlow(loadConfigSnapshot())
     val configSnapshot: StateFlow<ConfigSnapshot> = _configSnapshot.asStateFlow()
 
@@ -207,6 +217,7 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val voiceCaptureEngine = AudioCaptureEngine()
     private var voiceJob: Job? = null
+    private var bindingJob: Job? = null
 
     val playback: StateFlow<PlaybackSnapshot> = playerConnection.playback
 
@@ -831,19 +842,49 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         _configSnapshot.value = loadConfigSnapshot()
     }
 
-    fun backupNow() {
+    fun backupNow(passphrase: CharArray?, rememberKey: Boolean) {
         if (_syncState.value is SyncState.Working) return
         viewModelScope.launch {
-            _syncState.value = TelegramSyncEngine.backup(getApplication())
+            if (rememberKey && passphrase != null && passphrase.isNotEmpty()) {
+                ConfigVault.saveBackupPassphrase(String(passphrase))
+            }
+            _syncState.value = TelegramSyncEngine.backup(getApplication(), passphrase)
         }
     }
 
-    fun restoreBackup() {
+    fun restoreBackup(passphrase: CharArray?) {
         if (_syncState.value is SyncState.Working) return
         viewModelScope.launch {
-            _syncState.value = TelegramSyncEngine.restoreLatestBackup(getApplication())
+            _syncState.value = TelegramSyncEngine.restoreLatestBackup(getApplication(), passphrase)
             databaseTick.value += 1
         }
+    }
+
+    fun startChatBinding() {
+        if (_bindingState.value is BindingState.Working) return
+        val code = TelegramSyncEngine.generateBindingCode()
+        _bindingState.value = BindingState.Working(code)
+        bindingJob?.cancel()
+        bindingJob = viewModelScope.launch {
+            repeat(6) { attempt ->
+                kotlinx.coroutines.delay(5000)
+                val state = TelegramSyncEngine.bindChat(getApplication(), code)
+                if (state is SyncState.Success) {
+                    _bindingState.value = BindingState.Connected
+                    _configSnapshot.value = loadConfigSnapshot()
+                    schedulePeriodicBackup(true)
+                    return@launch
+                }
+                if (attempt == 5) {
+                    _bindingState.value = BindingState.Failed
+                }
+            }
+        }
+    }
+
+    fun resetBinding() {
+        bindingJob?.cancel()
+        _bindingState.value = BindingState.Idle
     }
 
     private fun loadConfigSnapshot(): ConfigSnapshot = ConfigSnapshot(

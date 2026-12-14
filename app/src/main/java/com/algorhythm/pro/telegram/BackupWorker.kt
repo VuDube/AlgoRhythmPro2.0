@@ -14,7 +14,8 @@ class BackupWorker(
         if (!ConfigVault.isTelegramConfigured()) {
             return Result.success()
         }
-        val state = TelegramSyncEngine.backup(applicationContext)
+        val passphrase = ConfigVault.getBackupPassphrase().takeIf { it.isNotBlank() }?.toCharArray()
+        val state = TelegramSyncEngine.backup(applicationContext, passphrase)
         return when (state) {
             is SyncState.Success -> Result.success()
             is SyncState.Failed -> if (runAttemptCount < 3) Result.retry() else Result.failure()

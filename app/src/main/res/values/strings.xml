@@ -111,6 +111,16 @@
     <string name="visual_no_match">Couldn\'t find music in that image. Try another angle.</string>
     <string name="visual_no_scene">not clearly visible</string>
     <string name="visual_hint">Point at an album cover, sleeve or tracklist.</string>
+
+    <string name="binding_connect_action">Connect</string>
+    <string name="binding_code_hint">Open your backup chat and send: /start %1$s</string>
+    <string name="binding_waiting">Waiting for the code…</string>
+    <string name="binding_connected">Backup chat connected</string>
+    <string name="binding_failed">Couldn\'t confirm the code. Try again.</string>
+    <string name="backup_key_dialog_title">Backup key</string>
+    <string name="backup_key_dialog_hint">Choose a private key for your backups</string>
+    <string name="backup_key_remember">Remember this key for automatic backups</string>
+    <string name="backup_key_restore_hint">Enter the key that protects this backup</string>
     <string name="visual_result_hint">Found a possible match</string>
 
     <string name="error_microphone_unavailable">The microphone couldn\'t start. Try again.</string>

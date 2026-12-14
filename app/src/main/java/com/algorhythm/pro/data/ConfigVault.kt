@@ -26,6 +26,7 @@ object ConfigVault {
     private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
     private const val KEY_TELEGRAM_CHAT_ID = "telegram_chat_id"
     private const val KEY_VAULT_LOCK_ENABLED = "vault_lock_enabled"
+    private const val KEY_BACKUP_PASSPHRASE = "backup_passphrase"
 
     private val context: Context get() = com.algorhythm.pro.AlgoApplication.instance
 
@@ -48,6 +49,23 @@ object ConfigVault {
     fun setVaultLockEnabled(enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_VAULT_LOCK_ENABLED, enabled)
+        }
+    }
+
+    fun getBackupPassphrase(): String =
+        readValue(KEY_BACKUP_PASSPHRASE, "")
+
+    fun saveBackupPassphrase(passphrase: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putStoredValue(KEY_BACKUP_PASSPHRASE, passphrase.trim())
+        }
+    }
+
+    fun hasBackupPassphrase(): Boolean = getBackupPassphrase().isNotBlank()
+
+    fun saveTelegramChatId(chatId: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putStoredValue(KEY_TELEGRAM_CHAT_ID, chatId.trim())
         }
     }
 
