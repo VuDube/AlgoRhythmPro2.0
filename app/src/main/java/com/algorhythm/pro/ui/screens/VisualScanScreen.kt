@@ -187,6 +187,7 @@ fun VisualScanScreen(viewModel: AlgoViewModel, onClose: () -> Unit) {
     }
 }
 
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 private fun processFrame(
     viewModel: AlgoViewModel,
     proxy: ImageProxy,
