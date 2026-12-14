@@ -24,7 +24,7 @@ class LibraryMatchEngine(
             decodeToMono(context, uri, maxSeconds)
         } catch (e: Exception) {
             Log.w(TAG, "Could not decode audio: ${e.message}")
-            return@withContext IdentificationResult.Failure(IdentificationResult.Reason.NETWORK_ERROR)
+            return@withContext IdentificationResult.Failure(IdentificationResult.Reason.SERVICE_ERROR)
         }
         if (decoded == null || decoded.pcm.size < decoded.sampleRate) {
             return@withContext IdentificationResult.NoMatch
