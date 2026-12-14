@@ -1,8 +1,11 @@
 package com.algorhythm.pro.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -30,12 +33,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,11 +58,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.algorhythm.pro.R
+import com.algorhythm.pro.model.StreamingLinks
 import com.algorhythm.pro.ui.ListenPhase
 import com.algorhythm.pro.ui.AlgoViewModel
 import com.algorhythm.pro.ui.DiscoveryArtwork
+import com.algorhythm.pro.ui.LyricsState
 import com.algorhythm.pro.ui.MatchStrengthLabel
 import com.algorhythm.pro.ui.theme.RhythmRed
+import android.content.Context
 import kotlin.math.sin
 
 @Composable
@@ -226,9 +234,94 @@ fun ListenScreen(viewModel: AlgoViewModel, autoStart: Boolean) {
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { viewModel.showLyrics(discovery) }) {
+                        Text(stringResource(R.string.action_lyrics))
+                    }
+                    Row {
+                        StreamingLinks.forTrack(discovery.artist, discovery.title).forEach { link ->
+                            TextButton(onClick = { openUrl(context, link.url) }) {
+                                Text(
+                                    text = link.label,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    when (val state = lyricsState) {
+        is LyricsState.Ready -> LyricsDialog(
+            title = latest?.title.orEmpty(),
+            artist = latest?.artist.orEmpty(),
+            lyrics = state.lyrics,
+            onDismiss = { viewModel.hideLyrics() }
+        )
+        is LyricsState.Loading -> LyricsDialog(
+            title = latest?.title.orEmpty(),
+            artist = latest?.artist.orEmpty(),
+            lyrics = stringResource(R.string.lyrics_loading),
+            onDismiss = { viewModel.hideLyrics() }
+        )
+        is LyricsState.Unavailable -> LyricsDialog(
+            title = latest?.title.orEmpty(),
+            artist = latest?.artist.orEmpty(),
+            lyrics = stringResource(R.string.lyrics_unavailable),
+            onDismiss = { viewModel.hideLyrics() }
+        )
+        LyricsState.Hidden -> Unit
+    }
+}
+
+private fun openUrl(context: Context, url: String) {
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        )
+    } catch (e: Exception) {
+        Log.w("AlgoRhythm_Links", "No app can open $url")
+    }
+}
+
+@Composable
+private fun LyricsDialog(title: String, artist: String, lyrics: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column {
+                Text(
+                    text = lyrics,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
+        }
+    )
 }
 
 @Composable
