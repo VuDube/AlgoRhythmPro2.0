@@ -149,4 +149,18 @@
     <string name="shortcut_listen_short_label">Listen</string>
     <string name="shortcut_listen_long_label">Identify music around you</string>
     <string name="shortcut_listen_disabled">Listening is unavailable</string>
+
+    <string name="local_match_source">recognized from songs you\'ve found before</string>
+    <string name="library_filter_all">All</string>
+    <string name="library_filter_favorites">Favorites</string>
+    <string name="action_favorite">Add to favorites</string>
+    <string name="action_unfavorite">Remove from favorites</string>
+    <string name="auto_listen_title">Ambient listening</string>
+    <string name="auto_listen_toggle_title">Check for music periodically</string>
+    <string name="auto_listen_hint">Occasionally listens briefly for songs you\'ve found before, even when the app is closed. Pauses on low battery.</string>
+    <string name="auto_listen_notification_title">Ambient listening is on</string>
+    <string name="auto_listen_notification_text">Checking occasionally for songs you\'ve found before</string>
+    <string name="export_action">Export listening data</string>
+    <string name="export_done">Listening data exported</string>
+    <string name="export_error">Could not export listening data</string>
 </resources>

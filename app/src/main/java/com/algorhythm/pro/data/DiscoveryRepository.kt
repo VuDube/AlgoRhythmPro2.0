@@ -25,6 +25,15 @@ class DiscoveryRepository {
 
     fun search(query: String): Flow<List<UserDiscovery>> = activeDao().search(query)
 
+    suspend fun getAllOnce(): List<UserDiscovery> =
+        activeDao().getAllOnce()
+
+    fun observeFavorites(): Flow<List<UserDiscovery>> = activeDao().observeFavorites()
+
+    suspend fun setFavorite(id: Int, favorite: Boolean) {
+        activeDao().setFavorite(id, favorite)
+    }
+
     suspend fun insert(discovery: UserDiscovery): Long =
         activeDao().insertDiscovery(discovery)
 

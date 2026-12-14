@@ -25,6 +25,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,8 +51,11 @@ import java.util.Date
 @Composable
 fun ProfileScreen(viewModel: AlgoViewModel) {
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+
     val config by viewModel.configSnapshot.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val autoListen by viewModel.autoListenEnabled.collectAsStateWithLifecycle()
+    val exportMessageRes by viewModel.exportMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showClearDialog by remember { mutableStateOf(false) }
     var showBackupKeyDialog by remember { mutableStateOf(false) }
@@ -127,6 +132,49 @@ fun ProfileScreen(viewModel: AlgoViewModel) {
                 Switch(
                     checked = config.vaultLockEnabled,
                     onCheckedChange = { viewModel.setVaultLock(it) }
+                )
+            }
+        }
+
+        SectionCard(title = stringResource(R.string.auto_listen_title)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.auto_listen_toggle_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.auto_listen_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = autoListen,
+                    onCheckedChange = { viewModel.setAutoListen(it) }
+                )
+            }
+            val exportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/jsonl")
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportListeningData(uri)
+                }
+            }
+            TextButton(onClick = {
+                exportLauncher.launch("algorhythm-listening-data.jsonl")
+            }) {
+                Text(stringResource(R.string.export_action))
+            }
+            exportMessageRes?.let { resId ->
+                Text(
+                    text = stringResource(resId),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (resId == R.string.export_error) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    }
                 )
             }
         }

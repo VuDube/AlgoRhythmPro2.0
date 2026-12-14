@@ -67,4 +67,21 @@ class RemoteConfigTest {
         assertTrue(policy.voiceEnabled)
         assertTrue(policy.visualEnabled)
     }
+
+    @Test
+    fun `ambient kill switch parses and defaults on`() {
+        val off = RemoteConfig.parsePolicy(
+            """
+            {
+              "liveLookupEnabled": true,
+              "ambientEnabled": false
+            }
+            """.trimIndent()
+        )
+        assertTrue(off.enabled)
+        assertTrue(!off.ambientEnabled)
+
+        val defaults = RemoteConfig.parsePolicy("{}")
+        assertTrue(defaults.ambientEnabled)
+    }
 }

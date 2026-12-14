@@ -60,16 +60,28 @@ def fetch(name: str, url: str, expected: str) -> bool:
     return True
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
+    only = None
+    if "--only" in argv:
+        index = argv.index("--only")
+        only = argv[index + 1] if index + 1 < len(argv) else None
+        if only not in BUNDLES:
+            print(f"[models] unknown bundle for --only: {only}", file=sys.stderr)
+            return 2
     DEST.mkdir(parents=True, exist_ok=True)
     ok = True
-    for name, (url, expected) in BUNDLES.items():
+    selected = {only: BUNDLES[only]} if only else BUNDLES
+    for name, (url, expected) in selected.items():
         existing = DEST / name
         if existing.exists() and sha256_of(existing.read_bytes()) == expected:
             print(f"[models] {name}: already present and verified")
             continue
         ok = fetch(name, url, expected) and ok
     return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
 
 
 if __name__ == "__main__":

@@ -29,11 +29,15 @@ import com.algorhythm.pro.cactus.AgentTools
 import com.algorhythm.pro.cactus.CactusEngine
 import com.algorhythm.pro.cactus.IntelligenceGate
 import com.algorhythm.pro.cactus.IntelligenceResult
+import com.algorhythm.pro.cactus.WhistleFallbackEngine
+import com.algorhythm.pro.model.SavedClipEmbedding
 import com.algorhythm.pro.identification.ArtworkResolver
 import com.algorhythm.pro.imaging.YuvToRgb
 import com.algorhythm.pro.player.PlayerConnection
 import com.algorhythm.pro.player.PlaybackSnapshot
 import com.algorhythm.pro.recognition.AudioCaptureEngine
+import com.algorhythm.pro.cactus.AudioVectors
+import com.algorhythm.pro.cactus.FallbackMatch
 import com.algorhythm.pro.recognition.LiveRecognitionEngine
 import com.algorhythm.pro.recognition.LiveResult
 import com.algorhythm.pro.telegram.BackupWorker
@@ -107,9 +111,25 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
     private val liveEngine: LiveRecognitionEngine by lazy {
         LiveRecognitionEngine(
             context = application,
-            remoteConfig = RemoteConfig(application)
+            remoteConfig = RemoteConfig(application),
+            clipFallback = { pcm, rate ->
+                clipFallbackEngine(application).match(pcm, rate)
+            }
         )
     }
+
+    private fun clipFallbackEngine(application: Application): WhistleFallbackEngine {
+        if (!::cachedFallbackEngine.isInitialized) {
+            cachedFallbackEngine = WhistleFallbackEngine(
+                dao = AlgoApplication.instance.database.clipEmbeddingDao()
+            ) { pcm ->
+                CactusEngine.getInstance(application).embedAudio(pcm)
+            }
+        }
+        return cachedFallbackEngine
+    }
+
+    private lateinit var cachedFallbackEngine: WhistleFallbackEngine
     private val playerConnection = PlayerConnection(application)
     private val downloadEngine = DownloadEngine(application)
 
@@ -134,12 +154,23 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val searchQueryFlow = MutableStateFlow("")
+    private val _favoritesOnly = MutableStateFlow(false)
+    val favoritesOnly: StateFlow<Boolean> = _favoritesOnly.asStateFlow()
+    private val _exportMessage = MutableStateFlow<Int?>(null)
+    val exportMessage: StateFlow<Int?> = _exportMessage.asStateFlow()
 
-    val searchResults: StateFlow<List<UserDiscovery>> = combine(profileStream, searchQueryFlow) { _, q -> q }
-        .flatMapLatest { query ->
-            if (query.isBlank()) discoveryRepository.observeAll() else discoveryRepository.search(query)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val searchResults: StateFlow<List<UserDiscovery>> =
+        combine(profileStream, searchQueryFlow, _favoritesOnly) { _, q, fav -> Triple(q, fav, Unit) }
+            .flatMapLatest { (query, fav, _) ->
+                when {
+                    query.isNotBlank() -> discoveryRepository.search(query).map { list ->
+                        if (fav) list.filter { it.favorite } else list
+                    }
+                    fav -> discoveryRepository.observeFavorites()
+                    else -> discoveryRepository.observeAll()
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val searchQuery: StateFlow<String> = searchQueryFlow.asStateFlow()
 
@@ -236,8 +267,18 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         _listenPhase.value = ListenPhase.Listening
         _amplitude.value = 0f
         listeningJob = viewModelScope.launch {
-            when (val result = liveEngine.recognize { value -> _amplitude.value = value }) {
-                is LiveResult.Match -> finalizeMatch(result.track)
+            var capturedClip: ShortArray? = null
+            when (val result = liveEngine.recognize(
+                onAmplitude = { value -> _amplitude.value = value },
+                onMatchClip = { pcm -> capturedClip = pcm }
+            )) {
+                is LiveResult.Match -> {
+                    capturedClip?.let { pcm ->
+                        rememberClipEmbedding(result.track.trackKey ?: result.track.title, result.track.title, result.track.artist, pcm)
+                    }
+                    finalizeMatch(result.track)
+                }
+                is LiveResult.LocalMatch -> finalizeLocalMatch(result.match)
                 LiveResult.NoMatch ->
                     _listenPhase.value = ListenPhase.NoMatch
                 is LiveResult.Failure ->
@@ -388,6 +429,90 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         val savedId = discoveryRepository.insert(discovery)
         _listenPhase.value = ListenPhase.Matched(discovery.copy(id = savedId.toInt()))
         _statusMessage.value = null
+    }
+
+    private suspend fun finalizeLocalMatch(match: FallbackMatch) {
+        val app = getApplication<Application>()
+        val narrative = synthesizeRhythmFlow("", app.getString(R.string.local_match_source), match.title, match.artist)
+        val discovery = UserDiscovery(
+            trackId = match.trackId,
+            title = match.title,
+            artist = match.artist,
+            album = "",
+            genre = "",
+            confidence = match.score,
+            narrativeFlow = narrative,
+            streamUrl = null,
+            artworkUrl = null,
+            mbid = null,
+            acoustid = null,
+            identifiedAt = System.currentTimeMillis()
+        )
+        val savedId = discoveryRepository.insert(discovery)
+        _listenPhase.value = ListenPhase.Matched(discovery.copy(id = savedId.toInt()))
+        _statusMessage.value = null
+    }
+
+    private fun rememberClipEmbedding(trackId: String, title: String, artist: String, pcm: ShortArray) {
+        if (pcm.size < 16000 * WhistleFallbackEngine.MIN_CLIP_SECONDS) return
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.Default) {
+            val engine = CactusEngine.getInstance(app)
+            val result = engine.embedAudio(AudioVectors.toFloatPcm(pcm))
+            if (result is IntelligenceResult.Success) {
+                AlgoApplication.instance.database.clipEmbeddingDao().insert(
+                    SavedClipEmbedding(
+                        trackId = trackId,
+                        title = title,
+                        artist = artist,
+                        embedding = WhistleFallbackEngine.encodePackedF16(result.value),
+                        captureDate = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    fun setFavoritesOnly(enabled: Boolean) {
+        _favoritesOnly.value = enabled
+    }
+
+    fun toggleFavorite(discovery: UserDiscovery) {
+        viewModelScope.launch {
+            discoveryRepository.setFavorite(discovery.id, !discovery.favorite)
+        }
+    }
+
+    fun exportListeningData(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val discoveries = discoveryRepository.getAllOnce()
+                app.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        for (discovery in discoveries) {
+                            val record = org.json.JSONObject()
+                                .put("prompt", "Identify the song the user heard")
+                                .put("title", discovery.title)
+                                .put("artist", discovery.artist)
+                                .put("album", discovery.album)
+                                .put("genre", discovery.genre)
+                                .put("favorite", discovery.favorite)
+                                .put("timestamp", discovery.timestamp)
+                            writer.write(record.toString())
+                            writer.newLine()
+                        }
+                    }
+                } ?: throw IllegalStateException("Export target unavailable")
+                _exportMessage.value = R.string.export_done
+            } catch (e: Exception) {
+                _exportMessage.value = R.string.export_error
+            }
+        }
+    }
+
+    fun clearExportMessage() {
+        _exportMessage.value = null
     }
 
     fun switchProfile(profileId: Int) {
@@ -894,9 +1019,26 @@ class AlgoViewModel(application: Application) : AndroidViewModel(application) {
         vaultLockEnabled = ConfigVault.isVaultLockEnabled()
     )
 
+    private val _autoListenEnabled = MutableStateFlow(ConfigVault.getAutoListenEnabled())
+    val autoListenEnabled: StateFlow<Boolean> = _autoListenEnabled.asStateFlow()
+
+    fun setAutoListen(enabled: Boolean) {
+        val app = getApplication<Application>()
+        ConfigVault.saveAutoListenEnabled(enabled)
+        _autoListenEnabled.value = enabled
+        if (enabled) {
+            com.algorhythm.pro.recognition.AutoListenService.start(app)
+        } else {
+            com.algorhythm.pro.recognition.AutoListenService.stop(app)
+        }
+    }
+
     init {
         schedulePeriodicBackup(ConfigVault.isTelegramConfigured())
         restoreQueue()
+        if (ConfigVault.getAutoListenEnabled()) {
+            com.algorhythm.pro.recognition.AutoListenService.start(getApplication())
+        }
     }
 
     override fun onCleared() {

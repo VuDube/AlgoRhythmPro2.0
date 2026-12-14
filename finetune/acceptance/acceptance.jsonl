@@ -1,0 +1,6 @@
+{"name": "play_by_artist", "prompt": "play something by Daft Punk", "expected_tool": "play_music", "expected_args": {"query": "Daft Punk"}}
+{"name": "pause", "prompt": "pause the music", "expected_tool": "pause_playback", "expected_args": {}}
+{"name": "skip_forward", "prompt": "skip this track", "expected_tool": "skip_track", "expected_args": {}}
+{"name": "skip_back", "prompt": "go back to the previous song", "expected_tool": "previous_track", "expected_args": {}}
+{"name": "search_song", "prompt": "search for Africa by Toto", "expected_tool": "search_music", "expected_args": {"query": "Africa Toto"}}
+{"name": "identify_now", "prompt": "what song is this", "expected_tool": "identify_song", "expected_args": {}}

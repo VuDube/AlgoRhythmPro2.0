@@ -2,6 +2,7 @@ package com.algorhythm.pro.recognition
 
 import android.content.Context
 import android.util.Log
+import com.algorhythm.pro.cactus.FallbackMatch
 import com.algorhythm.pro.data.LiveLookupPolicy
 import com.algorhythm.pro.data.RemoteConfig
 import com.algorhythm.pro.fingerprint.ShazamSignatureGenerator
@@ -11,6 +12,7 @@ import com.algorhythm.pro.network.ShazamUnavailableException
 
 sealed class LiveResult {
     data class Match(val track: ShazamMatchResult, val listenedSeconds: Int) : LiveResult()
+    data class LocalMatch(val match: FallbackMatch, val listenedSeconds: Int) : LiveResult()
     data object NoMatch : LiveResult()
     data class Failure(val reason: Reason) : LiveResult()
 
@@ -22,12 +24,17 @@ sealed class LiveResult {
     }
 }
 
+fun interface ClipFallbackMatcher {
+    suspend fun match(pcm: ShortArray, sampleRateHz: Int): FallbackMatch?
+}
+
 class LiveRecognitionEngine(
     private val context: Context,
     private val captureEngine: AudioCaptureEngine = AudioCaptureEngine(),
     private val signatureGenerator: ShazamSignatureGenerator = ShazamSignatureGenerator(),
     private val client: ShazamRecognitionClient = ShazamRecognitionClient(),
-    private val remoteConfig: RemoteConfig? = null
+    private val remoteConfig: RemoteConfig? = null,
+    private val clipFallback: ClipFallbackMatcher? = null
 ) {
 
     private var lastRequestAt = 0L
@@ -35,7 +42,10 @@ class LiveRecognitionEngine(
     fun policySnapshot(): LiveLookupPolicy =
         remoteConfig?.currentPolicy() ?: LiveLookupPolicy.DEFAULT
 
-    suspend fun recognize(onAmplitude: (Float) -> Unit = {}): LiveResult {
+    suspend fun recognize(
+        onAmplitude: (Float) -> Unit = {},
+        onMatchClip: (ShortArray) -> Unit = {}
+    ): LiveResult {
         val policy = remoteConfig?.currentPolicy() ?: LiveLookupPolicy.DEFAULT
         if (!policy.enabled) {
             return LiveResult.Failure(LiveResult.Reason.DISABLED)
@@ -43,6 +53,7 @@ class LiveRecognitionEngine(
 
         var throttles = 0
         var stopReason: LiveResult? = null
+        var matchedPcm: ShortArray? = null
 
         val capture = captureEngine.captureStreaming(
             context = context,
@@ -52,6 +63,7 @@ class LiveRecognitionEngine(
             onWindow = { pcm, seconds ->
                 when (val decision = attempt(pcm, seconds, policy, throttles)) {
                     is AttemptDecision.Match -> {
+                        matchedPcm = pcm
                         stopReason = LiveResult.Match(decision.track, seconds)
                         true
                     }
@@ -75,7 +87,16 @@ class LiveRecognitionEngine(
             onAmplitude = onAmplitude
         )
 
-        stopReason?.let { return it }
+        if (stopReason is LiveResult.Match) {
+            matchedPcm?.let(onMatchClip)
+            return stopReason as LiveResult.Match
+        }
+        stopReason
+            .takeIf { it is LiveResult.Failure && it.reason != LiveResult.Reason.DISABLED }
+            ?.let { failure ->
+                tryLocalFallback(capture.pcm)?.let { return it }
+                return failure
+            }
 
         if (capture.pcm.isEmpty()) {
             return if (capture.permissionDenied || capture.microphoneUnavailable) {
@@ -84,7 +105,23 @@ class LiveRecognitionEngine(
                 LiveResult.NoMatch
             }
         }
+        tryLocalFallback(capture.pcm)?.let { return it }
         return LiveResult.NoMatch
+    }
+
+    private suspend fun tryLocalFallback(pcm: ShortArray): LiveResult? {
+        val matcher = clipFallback ?: return null
+        if (pcm.size < ShazamSignatureGenerator.SAMPLE_RATE_HZ * MIN_FALLBACK_SECONDS) {
+            return null
+        }
+        return try {
+            matcher.match(pcm, ShazamSignatureGenerator.SAMPLE_RATE_HZ)?.let {
+                LiveResult.LocalMatch(it, pcm.size / ShazamSignatureGenerator.SAMPLE_RATE_HZ)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Local clip match failed: ${e.message}")
+            null
+        }
     }
 
     private sealed class AttemptDecision {
@@ -157,6 +194,7 @@ class LiveRecognitionEngine(
     }
 
     companion object {
+        private const val MIN_FALLBACK_SECONDS = 3
         private const val TAG = "AlgoRhythm_Live"
         private const val WINDOW_SECONDS = 3
         private const val MAX_LISTEN_SECONDS = 12

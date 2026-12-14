@@ -25,6 +25,12 @@ interface DiscoveryDao {
     @Query("SELECT * FROM user_discoveries ORDER BY timestamp DESC")
     suspend fun getAllOnce(): List<UserDiscovery>
 
+    @Query("SELECT * FROM user_discoveries WHERE favorite = 1 ORDER BY timestamp DESC")
+    fun observeFavorites(): Flow<List<UserDiscovery>>
+
+    @Query("UPDATE user_discoveries SET favorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Int, favorite: Boolean)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiscovery(discovery: UserDiscovery): Long
 

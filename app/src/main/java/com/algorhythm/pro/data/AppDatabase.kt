@@ -8,7 +8,7 @@ import com.algorhythm.pro.model.UserDiscovery
 
 @Database(
     entities = [UserDiscovery::class, QueuedTrack::class, SavedClipEmbedding::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {

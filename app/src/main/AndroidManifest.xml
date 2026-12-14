@@ -43,6 +43,11 @@
             android:foregroundServiceType="microphone" />
 
         <service
+            android:name=".recognition.AutoListenService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".player.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
